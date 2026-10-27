@@ -1,0 +1,103 @@
+TO-DO LIST — CC TP2: SISTEMA DE VIGILÂNCIA E ALERTA AMBIENTAL
+
+Base: cc-lei-2627-tp2.pdf, em particular as secções 3 a 8.
+Marcar [x] quando a tarefa estiver concluída e verificada.
+As quatro fases seguem o enunciado; a ordem das tarefas dentro de cada fase é uma proposta de organização.
+
+FASE 1 — CONTRATO E PRIMEIRA PUBLICAÇÃO
+Criar a base do sistema e conseguir enviar uma publicação de um publicador para um subscritor através de um broker, inicialmente sem perdas.
+
+[ ] Confirmar a linguagem, organizar o repositório Git e distribuir responsabilidades pelo grupo.
+[ ] Construir no CORE os quatro routers em anel e as cinco LAN, com os nós, IP e máscaras das tabelas 2 e 3.
+[ ] Esperar pela convergência OSPF e confirmar conectividade entre LAN com ping e traceroute; guardar a topologia.
+[ ] Implementar run.sh para broker, publisher e subscriber, com --id e --config, funcionando a partir de qualquer diretoria.
+[ ] Garantir LF e permissão de execução no run.sh; não depender de instalação de pacotes ou acesso à Internet. Se houver compilação, fazê-la uma vez, mesmo com arranques simultâneos.
+[ ] Implementar o parser de configuração: chave = valor, comentários #, opções e listas ordenadas de chaves repetidas; sem valores por omissão. Prever todas as chaves das tabelas 4 e 5.
+[ ] Criar configurações válidas de broker1, pub1 e sub1; manter endereços, portas e tópicos fora do código.
+[ ] Definir em conjunto o formato binário inicial dos cabeçalhos SubControl e EventCast e a delimitação das mensagens TCP.
+[ ] Implementar sockets TCP/UDP diretamente, sem serializadores de cabeçalhos, bibliotecas pub/sub ou fiabilidade UDP pronta.
+[ ] Implementar identificação e estabelecimento de sessão; comunicar pelo SubControl a porta UDP do broker antes de usar EventCast.
+[ ] Permitir o registo do publicador e a subscrição de um tópico pelo subscritor.
+[ ] Gerar conteúdo sintético conforme publish (count, rate e qos), respeitando start_after contado após estabelecer a sessão.
+[ ] Encaminhar a primeira publicação do publicador para o broker e deste para o subscritor interessado.
+[ ] Escrever logs de publicador e subscritor no formato <timestamp_ms> <id> <topico> <message_id>, com tempo Unix em milissegundos e flush por linha; preservar o message_id. O broker não escreve este registo.
+[ ] Implementar terminação automática por duration e o ciclo de vida do publicador com drain após a última publicação; não usar menus, teclado, daemons ou processos desligados do grupo original.
+[ ] Verificar numa captura a sessão TCP e a primeira entrega UDP; comparar os dois logs.
+[ ] Documentar no relatório a arquitetura, os processos, as ligações e o estado mantido por cada papel.
+
+Critério de conclusão: os três papéis arrancam pelo contrato e a mesma publicação aparece no log do publicador e no do subscritor.
+
+FASE 2 — PROTOCOLOS E FIABILIDADE SOB PERDA
+Garantir entregas G1 com um publicador, um broker e um subscritor, apesar de perdas na rede, e detetar um subscritor que deixa de confirmar.
+
+[ ] Completar os formatos binários, tipos de mensagem, validação de campos e comprimentos e tratamento de cabeçalhos truncados.
+[ ] Testar a delimitação TCP com mensagens fragmentadas e várias mensagens recebidas juntas.
+[ ] Escolher e justificar stop-and-wait ou uma janela deslizante com go-back-N/selective repeat.
+[ ] Implementar números de sequência, confirmações, pendências, temporizadores e retransmissões nos dois percursos UDP: publicador–broker e broker–subscritor.
+[ ] Distinguir o identificador de publicação de ponta a ponta do identificador de transmissão; definir o tratamento da volta dos números de sequência.
+[ ] Implementar G1: registar novamente uma publicação recebida novamente, sem eliminação de duplicados neste nível.
+[ ] Fazer o publicador continuar as retransmissões durante drain; terminar antes do prazo quando tudo estiver confirmado.
+[ ] Implementar evict_after: havendo entregas pendentes, expulsar o subscritor que deixa de confirmar durante esse prazo, fechar a sessão TCP e descartar a sua fila.
+[ ] Confirmar em captura que o broker responde ao estabelecimento da sessão antes do primeiro datagrama de cada cliente.
+[ ] Testar várias publicações seguidas e perdas de dados/confirmações; comparar publicações e entregas nos logs e observar as retransmissões.
+[ ] Pausar e retomar o grupo de processos do subscritor com SIGSTOP/SIGCONT: abaixo de evict_after deve recuperar as entregas; acima deve ser expulso.
+[ ] Verificar que um subscritor expulso não entrega publicações criadas depois do fecho da sessão.
+[ ] Documentar campos, trocas, mecanismo, valores dos temporizadores e resultados; acrescentar diagramas de sequência com valores concretos.
+
+Critério de conclusão: G1 recupera perdas no cenário de teste e a expulsão respeita evict_after, sem acontecer antes nem muito depois.
+
+AVALIAÇÃO INTERCALAR
+[ ] Procurar chegar com a fase 2 concluída; rever o plano com o docente se necessário.
+[ ] Confirmar a data do turno, marcada entre as aulas 4 e 5.
+[ ] Testar o código extraído do ZIP, incluindo arranque fora da pasta do projeto e encerramento automático.
+[ ] Entregar o código em CC-TP2-PL<Turno>-G<Grupo>.zip até às 23h59 do dia da avaliação intercalar, com run.sh e src/ na raiz.
+
+FASE 3 — VÁRIOS SUBSCRITORES E G2
+Entregar publicações a vários interessados, com filtros corretos, sem que um subscritor bloqueie os restantes, e garantir um único registo por publicação em G2.
+
+[ ] Implementar correspondência de tópicos de três níveis e filtros completos ou prefixos terminados em /*; rejeitar formatos inválidos.
+[ ] Guardar subscrições por cliente e selecionar apenas os destinatários interessados.
+[ ] Unificar filtros sobrepostos: uma receção não deve gerar várias entregas ao mesmo subscritor apenas por corresponder a vários filtros.
+[ ] Definir o qos efetivo: maior qos dos filtros correspondentes, limitado pelo qos do fluxo; em alternativa, documentar a simplificação aceite de qos igual entre fluxo e subscrições correspondentes.
+[ ] Comunicar ao recetor a garantia de cada entrega.
+[ ] Implementar G2: reconhecer publicações repetidas e não as voltar a registar, mantendo as confirmações necessárias à fiabilidade.
+[ ] Manter G1 distinto: não eliminar os duplicados recebidos neste nível. Nenhum dos níveis exige ordenação.
+[ ] Manter filas, confirmações e retransmissões independentes por destinatário, sem bloquear os restantes quando um deixa de responder.
+[ ] Testar múltiplos publicadores/fluxos e subscritores, perdas e publicações seguidas; não atribuir o mesmo tópico a dois publicadores.
+[ ] Comparar os logs para verificar completude e ausência de duplicados em G2, e observar repetições em G1 num teste que as provoque.
+[ ] Pausar um subscritor e confirmar que os outros continuam a receber normalmente.
+[ ] Verificar em captura a seletividade e quantos datagramas chegam por publicação quando há filtros sobrepostos.
+[ ] Documentar eliminação de duplicados, fan-out, filtros, independência das entregas e evidências dos testes.
+
+Critério de conclusão: cada subscritor recebe apenas os seus interesses, com a garantia correta, e a paragem de um não atrasa os outros.
+
+FASE 4 — VÁRIOS BROKERS
+Estender o sistema a broker1–broker2–broker3, usando os mesmos dois protocolos, com subscrições e cancelamentos durante a execução.
+
+[ ] Implementar ações at de subscribe/unsubscribe, contadas desde o arranque do subscritor, não desde a sessão.
+[ ] Ler peer e estabelecer sessões apenas com os vizinhos configurados; resolver quem inicia quando ambos se indicam como vizinhos.
+[ ] Identificar o papel broker no SubControl e trocar as portas UDP durante a sessão.
+[ ] Estender SubControl para controlo entre brokers e EventCast para publicações/confirmações; não criar um terceiro protocolo.
+[ ] Escolher e justificar flooding com split horizon, propagação de subscrições ou uma combinação; no flooding, não devolver a publicação ao vizinho de origem.
+[ ] Se houver propagação, manter informação de interesses atualizada após subscrições e cancelamentos; justificar agregações de filtros, se usadas.
+[ ] Preservar o identificador da publicação ao atravessar brokers e usar identificadores de transmissão próprios de cada salto.
+[ ] Definir a garantia entre vizinhos, o estado de retransmissão e a reação a um vizinho que deixa de confirmar, preservando a garantia pedida nas entregas finais.
+[ ] Testar uma publicação em broker1 entregue a um subscritor de broker3, atravessando broker2.
+[ ] Testar uma subscrição distante criada após o arranque e confirmar que começa a receber a partir daí.
+[ ] Testar cancelamentos e verificar que publicações posteriores deixam de ser encaminhadas para o subscritor que cancelou, se não houver outro filtro correspondente.
+[ ] Medir datagramas de dados e pacotes de controlo por ligação entre brokers, incluindo tópicos sem interessados; comparar com o mínimo necessário e discutir o custo de flooding versus propagação.
+[ ] Documentar as extensões dos protocolos, decisões de encaminhamento e resultados.
+
+Critério de conclusão: publicações atravessam dois saltos de broker com a garantia pedida e os interesses são atualizados durante a execução.
+
+FINALIZAÇÃO E ENTREGA
+[ ] Consolidar testes e capturas reproduzíveis, indicando configuração, carga, condições de rede e resultados observados.
+[ ] Confirmar todas as chaves de configuração e testar diferentes portas, caminhos absolutos e arranque a partir de outra diretoria.
+[ ] Rever clareza, estrutura e robustez do código; atualizar o README com preparação e execução.
+[ ] Finalizar o relatório LNCS, com cerca de 14 páginas indicativas: arquitetura, decisões, campos, mecanismos, temporizadores, dry runs e resultados.
+[ ] Colocar legendas em todas as figuras/tabelas e referi-las no texto.
+[ ] Exportar relatorio.pdf para a raiz e preparar CC-TP2-PL<Turno>-G<Grupo>.zip com src/, run.sh e tudo o que é necessário para correr.
+[ ] Testar a versão extraída do ZIP sem instalar dependências pela rede.
+[ ] Preparar a demonstração na máquina do grupo, com capturas ao lado da especificação dos cabeçalhos.
+[ ] Garantir que todos compreendem o código, temporizadores, garantias e decisões das quatro fases.
+[ ] Confirmar a data da aula 8 do turno e entregar código e relatório até às 23h59 desse dia.
