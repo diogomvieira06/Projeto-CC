@@ -7,9 +7,10 @@ As quatro fases seguem o enunciado; a ordem das tarefas dentro de cada fase é u
 FASE 1 — CONTRATO E PRIMEIRA PUBLICAÇÃO
 Criar a base do sistema e conseguir enviar uma publicação de um publicador para um subscritor através de um broker, inicialmente sem perdas.
 
-[ ] Confirmar a linguagem, organizar o repositório Git e distribuir responsabilidades pelo grupo.
+[X] Confirmar a linguagem, organizar o repositório Git e distribuir responsabilidades pelo grupo.
 [ ] Construir no CORE os quatro routers em anel e as cinco LAN, com os nós, IP e máscaras das tabelas 2 e 3.
 [ ] Esperar pela convergência OSPF e confirmar conectividade entre LAN com ping e traceroute; guardar a topologia.
+[ ] Nos terminais dos nós publicadores e subscritores do CORE, criar a pasta dos registos com: mkdir -p /tmp/tp2
 [ ] Implementar run.sh para broker, publisher e subscriber, com --id e --config, funcionando a partir de qualquer diretoria.
 [ ] Garantir LF e permissão de execução no run.sh; não depender de instalação de pacotes ou acesso à Internet. Se houver compilação, fazê-la uma vez, mesmo com arranques simultâneos.
 [ ] Implementar o parser de configuração: chave = valor, comentários #, opções e listas ordenadas de chaves repetidas; sem valores por omissão. Prever todas as chaves das tabelas 4 e 5.
