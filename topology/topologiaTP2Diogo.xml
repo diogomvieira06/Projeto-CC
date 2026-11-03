@@ -1,0 +1,265 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<scenario>
+  <networks>
+    <network id="5" name="sw1" icon="" canvas="1" type="SWITCH">
+      <position x="559.341552734375" y="393.0809326171875" lat="47.575593318543014" lon="-122.124787242762" alt="2.0"/>
+    </network>
+    <network id="6" name="sw3" icon="" canvas="1" type="SWITCH">
+      <position x="1607.341552734375" y="415.0809326171875" lat="47.57539333200185" lon="-122.11066572649565" alt="2.0"/>
+    </network>
+    <network id="7" name="sw4" icon="" canvas="1" type="SWITCH">
+      <position x="1624.341552734375" y="1068.0809326171875" lat="47.569457020056305" lon="-122.11043665609822" alt="2.0"/>
+    </network>
+    <network id="8" name="sw5" icon="" canvas="1" type="SWITCH">
+      <position x="541.341552734375" y="1079.0809326171875" lat="47.56935701516381" lon="-122.12502978788874" alt="2.0"/>
+    </network>
+    <network id="9" name="sw2" icon="" canvas="1" type="SWITCH">
+      <position x="479.341552734375" y="551.0809326171875" lat="47.57415703461066" lon="-122.12586522110294" alt="2.0"/>
+    </network>
+  </networks>
+  <devices>
+    <device id="1" name="r1" icon="" canvas="1" type="router" class="" image="" compose="" compose_name="">
+      <position x="736.341552734375" y="576.0809326171875" lat="47.5739297708849" lon="-122.12240221568267" alt="2.0"/>
+      <services>
+        <service name="OSPFv2"/>
+        <service name="IPForward"/>
+        <service name="OSPFv3"/>
+        <service name="zebra"/>
+      </services>
+    </device>
+    <device id="2" name="r2" icon="" canvas="1" type="router" class="" image="" compose="" compose_name="">
+      <position x="1380.341552734375" y="581.0809326171875" lat="47.57388431802139" lon="-122.1137244900381" alt="2.0"/>
+      <services>
+        <service name="OSPFv2"/>
+        <service name="IPForward"/>
+        <service name="OSPFv3"/>
+        <service name="zebra"/>
+      </services>
+    </device>
+    <device id="3" name="r3" icon="" canvas="1" type="router" class="" image="" compose="" compose_name="">
+      <position x="1374.341552734375" y="929.0809326171875" lat="47.57072070179137" lon="-122.11380533841366" alt="2.0"/>
+      <services>
+        <service name="OSPFv2"/>
+        <service name="IPForward"/>
+        <service name="OSPFv3"/>
+        <service name="zebra"/>
+      </services>
+    </device>
+    <device id="4" name="r4" icon="" canvas="1" type="router" class="" image="" compose="" compose_name="">
+      <position x="736.341552734375" y="922.0809326171875" lat="47.570784339633484" lon="-122.12240221568267" alt="2.0"/>
+      <services>
+        <service name="OSPFv2"/>
+        <service name="IPForward"/>
+        <service name="OSPFv3"/>
+        <service name="zebra"/>
+      </services>
+    </device>
+    <device id="10" name="pub1" icon="" canvas="1" type="PC" class="" image="" compose="" compose_name="">
+      <position x="730.1741943359375" y="152.13717651367188" lat="47.57778351893531" lon="-122.12248531916735" alt="2.0"/>
+      <services>
+        <service name="DefaultRoute"/>
+      </services>
+    </device>
+    <device id="11" name="pub2" icon="" canvas="1" type="PC" class="" image="" compose="" compose_name="">
+      <position x="500.48284912109375" y="117.95884704589844" lat="47.578094195601686" lon="-122.12558034785789" alt="2.0"/>
+      <services>
+        <service name="DefaultRoute"/>
+      </services>
+    </device>
+    <device id="12" name="pub3" icon="" canvas="1" type="PC" class="" image="" compose="" compose_name="">
+      <position x="282.2524108886719" y="176.456787109375" lat="47.57756245564665" lon="-122.12852094392976" alt="2.0"/>
+      <services>
+        <service name="DefaultRoute"/>
+      </services>
+    </device>
+    <device id="13" name="sub1" icon="" canvas="1" type="PC" class="" image="" compose="" compose_name="">
+      <position x="135.5240020751953" y="373.8285217285156" lat="47.57576832805555" lon="-122.13049806951354" alt="2.0"/>
+      <services>
+        <service name="DefaultRoute"/>
+      </services>
+    </device>
+    <device id="14" name="sub2" icon="" canvas="1" type="PC" class="" image="" compose="" compose_name="">
+      <position x="136.80657958984375" y="488.9588623046875" lat="47.57472175406622" lon="-122.13048078712879" alt="2.0"/>
+      <services>
+        <service name="DefaultRoute"/>
+      </services>
+    </device>
+    <device id="15" name="broker1" icon="" canvas="1" type="PC" class="" image="" compose="" compose_name="">
+      <position x="1817.6461181640625" y="554.248291015625" lat="47.57412824163841" lon="-122.10783192941396" alt="2.0"/>
+      <services>
+        <service name="DefaultRoute"/>
+      </services>
+    </device>
+    <device id="16" name="broker2" icon="" canvas="1" type="PC" class="" image="" compose="" compose_name="">
+      <position x="1835.017822265625" y="918.1179809570312" lat="47.5708203672695" lon="-122.1075978504044" alt="2.0"/>
+      <services>
+        <service name="DefaultRoute"/>
+      </services>
+    </device>
+    <device id="17" name="broker3" icon="" canvas="1" type="PC" class="" image="" compose="" compose_name="">
+      <position x="744.687255859375" y="1258.4114990234375" lat="47.56772663059405" lon="-122.12228975959256" alt="2.0"/>
+      <services>
+        <service name="DefaultRoute"/>
+      </services>
+    </device>
+    <device id="18" name="sub3" icon="" canvas="1" type="PC" class="" image="" compose="" compose_name="">
+      <position x="146.6556854248047" y="589.1591186523438" lat="47.573810882600576" lon="-122.13034807309417" alt="2.0"/>
+      <services>
+        <service name="DefaultRoute"/>
+      </services>
+    </device>
+    <device id="19" name="sub4" icon="" canvas="1" type="PC" class="" image="" compose="" compose_name="">
+      <position x="160.37310791015625" y="692.039794921875" lat="47.57287562826432" lon="-122.13016323454002" alt="2.0"/>
+      <services>
+        <service name="DefaultRoute"/>
+      </services>
+    </device>
+    <device id="20" name="sub5" icon="" canvas="1" type="PC" class="" image="" compose="" compose_name="">
+      <position x="226.21673583984375" y="792.1769409179688" lat="47.571965298416934" lon="-122.12927600948007" alt="2.0"/>
+      <services>
+        <service name="DefaultRoute"/>
+      </services>
+    </device>
+    <device id="21" name="sub6" icon="" canvas="1" type="PC" class="" image="" compose="" compose_name="">
+      <position x="363.3909606933594" y="830.5857543945312" lat="47.57161612619496" lon="-122.12742762393846" alt="2.0"/>
+      <services>
+        <service name="DefaultRoute"/>
+      </services>
+    </device>
+  </devices>
+  <links>
+    <link node1="1" node2="2">
+      <iface1 id="0" name="eth0" ip4="10.0.11.1" ip4_mask="24" ip6="2001::1" ip6_mask="64"/>
+      <iface2 id="0" name="eth0" ip4="10.0.11.2" ip4_mask="24" ip6="2001::2" ip6_mask="64"/>
+      <options delay="0" bandwidth="0" loss="0.0" dup="0" jitter="0" unidirectional="0" buffer="0"/>
+    </link>
+    <link node1="2" node2="3">
+      <iface1 id="1" name="eth1" ip4="10.0.12.1" ip4_mask="24" ip6="2001:0:0:1::1" ip6_mask="64"/>
+      <iface2 id="0" name="eth0" ip4="10.0.12.2" ip4_mask="24" ip6="2001:0:0:1::2" ip6_mask="64"/>
+      <options delay="0" bandwidth="0" loss="0.0" dup="0" jitter="0" unidirectional="0" buffer="0"/>
+    </link>
+    <link node1="3" node2="4">
+      <iface1 id="1" name="eth1" ip4="10.0.13.1" ip4_mask="24" ip6="2001:0:0:2::1" ip6_mask="64"/>
+      <iface2 id="0" name="eth0" ip4="10.0.13.2" ip4_mask="24" ip6="2001:0:0:2::2" ip6_mask="64"/>
+      <options delay="0" bandwidth="0" loss="0.0" dup="0" jitter="0" unidirectional="0" buffer="0"/>
+    </link>
+    <link node1="4" node2="1">
+      <iface1 id="1" name="eth1" ip4="10.0.14.1" ip4_mask="24" ip6="2001:0:0:3::1" ip6_mask="64"/>
+      <iface2 id="1" name="eth1" ip4="10.0.14.2" ip4_mask="24" ip6="2001:0:0:3::2" ip6_mask="64"/>
+      <options delay="0" bandwidth="0" loss="0.0" dup="0" jitter="0" unidirectional="0" buffer="0"/>
+    </link>
+    <link node1="5" node2="1">
+      <iface1 id="0" name="veth5.0.1"/>
+      <iface2 id="2" name="eth2" ip4="10.0.1.1" ip4_mask="24" ip6="2001:0:0:4::1" ip6_mask="64"/>
+      <options delay="0" bandwidth="0" loss="0.0" dup="0" jitter="0" unidirectional="0" buffer="0"/>
+    </link>
+    <link node1="9" node2="1">
+      <iface1 id="0" name="veth9.0.1"/>
+      <iface2 id="3" name="eth3" ip4="10.0.2.1" ip4_mask="24" ip6="2001:0:0:5::1" ip6_mask="64"/>
+      <options delay="0" bandwidth="0" loss="0.0" dup="0" jitter="0" unidirectional="0" buffer="0"/>
+    </link>
+    <link node1="6" node2="2">
+      <iface1 id="0" name="veth6.0.1"/>
+      <iface2 id="2" name="eth2" ip4="10.0.3.1" ip4_mask="24" ip6="2001:0:0:6::1" ip6_mask="64"/>
+      <options delay="0" bandwidth="0" loss="0.0" dup="0" jitter="0" unidirectional="0" buffer="0"/>
+    </link>
+    <link node1="7" node2="3">
+      <iface1 id="0" name="veth7.0.1"/>
+      <iface2 id="2" name="eth2" ip4="10.0.4.1" ip4_mask="24" ip6="2001:0:0:7::1" ip6_mask="64"/>
+      <options delay="0" bandwidth="0" loss="0.0" dup="0" jitter="0" unidirectional="0" buffer="0"/>
+    </link>
+    <link node1="12" node2="5">
+      <iface1 id="0" name="eth0" ip4="10.0.1.12" ip4_mask="24" ip6="2001:0:0:4::14" ip6_mask="64"/>
+      <iface2 id="3" name="veth5.3.1"/>
+      <options delay="0" bandwidth="0" loss="0.0" dup="0" jitter="0" unidirectional="0" buffer="0"/>
+    </link>
+    <link node1="10" node2="5">
+      <iface1 id="0" name="eth0" ip4="10.0.1.10" ip4_mask="24" ip6="2001:0:0:4::14" ip6_mask="64"/>
+      <iface2 id="1" name="veth5.1.1"/>
+      <options delay="0" bandwidth="0" loss="0.0" dup="0" jitter="0" unidirectional="0" buffer="0"/>
+    </link>
+    <link node1="11" node2="5">
+      <iface1 id="0" name="eth0" ip4="10.0.1.11" ip4_mask="24" ip6="2001:0:0:4::14" ip6_mask="64"/>
+      <iface2 id="2" name="veth5.2.1"/>
+      <options delay="0" bandwidth="0" loss="0.0" dup="0" jitter="0" unidirectional="0" buffer="0"/>
+    </link>
+    <link node1="8" node2="4">
+      <iface1 id="0" name="veth8.0.1"/>
+      <iface2 id="2" name="eth2" ip4="10.0.5.1" ip4_mask="24" ip6="2001:0:0:8::1" ip6_mask="64"/>
+      <options delay="0" bandwidth="0" loss="0.0" dup="0" jitter="0" unidirectional="0" buffer="0"/>
+    </link>
+    <link node1="14" node2="9">
+      <iface1 id="0" name="eth0" ip4="10.0.2.32" ip4_mask="24" ip6="2001:0:0:5::14" ip6_mask="64"/>
+      <iface2 id="1" name="veth9.1.1"/>
+      <options delay="0" bandwidth="0" loss="0.0" dup="0" jitter="0" unidirectional="0" buffer="0"/>
+    </link>
+    <link node1="15" node2="6">
+      <iface1 id="0" name="eth0" ip4="10.0.3.20" ip4_mask="24" ip6="2001:0:0:6::14" ip6_mask="64"/>
+      <iface2 id="1" name="veth6.1.1"/>
+      <options delay="0" bandwidth="0" loss="0.0" dup="0" jitter="0" unidirectional="0" buffer="0"/>
+    </link>
+    <link node1="17" node2="8">
+      <iface1 id="0" name="eth0" ip4="10.0.5.20" ip4_mask="24" ip6="2001:0:0:8::14" ip6_mask="64"/>
+      <iface2 id="1" name="veth8.1.1"/>
+      <options delay="0" bandwidth="0" loss="0.0" dup="0" jitter="0" unidirectional="0" buffer="0"/>
+    </link>
+    <link node1="13" node2="9">
+      <iface1 id="0" name="eth0" ip4="10.0.2.31" ip4_mask="24" ip6="2001:0:0:5::14" ip6_mask="64"/>
+      <iface2 id="2" name="veth9.2.1"/>
+      <options delay="0" bandwidth="0" loss="0.0" dup="0" jitter="0" unidirectional="0" buffer="0"/>
+    </link>
+    <link node1="18" node2="9">
+      <iface1 id="0" name="eth0" ip4="10.0.2.33" ip4_mask="24" ip6="2001:0:0:5::14" ip6_mask="64"/>
+      <iface2 id="3" name="veth9.3.1"/>
+      <options delay="0" bandwidth="0" loss="0.0" dup="0" jitter="0" unidirectional="0" buffer="0"/>
+    </link>
+    <link node1="19" node2="9">
+      <iface1 id="0" name="eth0" ip4="10.0.2.34" ip4_mask="24" ip6="2001:0:0:5::14" ip6_mask="64"/>
+      <iface2 id="4" name="veth9.4.1"/>
+      <options delay="0" bandwidth="0" loss="0.0" dup="0" jitter="0" unidirectional="0" buffer="0"/>
+    </link>
+    <link node1="20" node2="9">
+      <iface1 id="0" name="eth0" ip4="10.0.2.35" ip4_mask="24" ip6="2001:0:0:5::14" ip6_mask="64"/>
+      <iface2 id="5" name="veth9.5.1"/>
+      <options delay="0" bandwidth="0" loss="0.0" dup="0" jitter="0" unidirectional="0" buffer="0"/>
+    </link>
+    <link node1="16" node2="7">
+      <iface1 id="0" name="eth0" ip4="10.0.4.20" ip4_mask="24" ip6="2001:0:0:7::14" ip6_mask="64"/>
+      <iface2 id="1" name="veth7.1.1"/>
+      <options delay="0" bandwidth="0" loss="0.0" dup="0" jitter="0" unidirectional="0" buffer="0"/>
+    </link>
+    <link node1="21" node2="9">
+      <iface1 id="0" name="eth0" ip4="10.0.2.36" ip4_mask="24" ip6="2001:0:0:5::14" ip6_mask="64"/>
+      <iface2 id="6" name="veth9.6.1"/>
+      <options delay="0" bandwidth="0" loss="0.0" dup="0" jitter="0" unidirectional="0" buffer="0"/>
+    </link>
+  </links>
+  <session_origin lat="47.579166412353516" lon="-122.13232421875" alt="2.0" scale="150.0"/>
+  <session_options>
+    <configuration name="controlnet" value=""/>
+    <configuration name="controlnet0" value=""/>
+    <configuration name="controlnet1" value=""/>
+    <configuration name="controlnet2" value=""/>
+    <configuration name="controlnet3" value=""/>
+    <configuration name="controlnet_updown_script" value=""/>
+    <configuration name="enablerj45" value="1"/>
+    <configuration name="preservedir" value="0"/>
+    <configuration name="enablesdt" value="0"/>
+    <configuration name="sdturl" value="tcp://127.0.0.1:50000/"/>
+    <configuration name="ovs" value="0"/>
+    <configuration name="platform_id_start" value="1"/>
+    <configuration name="nem_id_start" value="1"/>
+    <configuration name="link_enabled" value="1"/>
+    <configuration name="loss_threshold" value="30"/>
+    <configuration name="link_interval" value="1"/>
+    <configuration name="link_timeout" value="4"/>
+    <configuration name="mtu" value="0"/>
+    <configuration name="checksums" value="0"/>
+  </session_options>
+  <session_metadata>
+    <configuration name="shapes" value="[]"/>
+    <configuration name="edges" value="[]"/>
+    <configuration name="hidden" value="[]"/>
+    <configuration name="canvas" value="{&quot;gridlines&quot;: true, &quot;canvases&quot;: [{&quot;id&quot;: 1, &quot;wallpaper&quot;: null, &quot;wallpaper_style&quot;: 1, &quot;fit_image&quot;: false, &quot;dimensions&quot;: [2000, 1500]}]}"/>
+  </session_metadata>
+</scenario>
