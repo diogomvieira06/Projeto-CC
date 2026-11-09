@@ -1,6 +1,11 @@
 # Interpretar chave = valor, comentarios # e opcoes nome=valor; preservar a ordem das chaves repetidas e validar por papel.
 # Suportar todas as chaves das tabelas 4 e 5, sem valores por omissao nem IP/portas fixos no codigo (sec. 5.2).
 
+## pub1.conf (texto)                               config (dicionário)
+## broker_control = 10.0.3.20:7310   ──────►  {"broker_control": ("10.0.3.20", 7310),
+## start_after    = 2                          "start_after": 2.0,
+## publish = north/... qos=1 count=1 rate=1    "publish": [{"topic": "north/...", "qos": 1, ...}]}
+
 def load_config(path, role):
     config = {}
     repeatable_keys = {"publish", "subscribe", "at", "peer"}
@@ -10,6 +15,7 @@ def load_config(path, role):
         for line in file:
             line = line.split('#', 1)[0].strip() # Remove comentarios e espacos em branco do inicio e fim da linha
 
+            #se a linha ficou vazia(era um comentario ou linha em branco), passa a seguinte
             if not line:
                 continue
 
@@ -44,7 +50,7 @@ def load_config(path, role):
         if key in config:
             config[key] = float(config[key])
 
-
+    # exemplo: "10.0.3.20:7310" passa a ("10.0.3.20", 7310)
     if "broker_control" in config: # Verifica se a chave broker_control está presente e converte para inteiro
         ip, port = config["broker_control"].split(':')
         config["broker_control"] = (ip, int(port))
