@@ -18,7 +18,7 @@ Criar a base do sistema e conseguir enviar uma publicação de um publicador par
 
 [X] Implementar run.sh para broker, publisher e subscriber, com --id e --config, funcionando a partir de qualquer diretoria.
 [X] Garantir LF e permissão de execução no run.sh; não depender de instalação de pacotes ou acesso à Internet. Se houver compilação, fazê-la uma vez, mesmo com arranques simultâneos.
-[QUASE] Implementar o parser de configuração: chave = valor, comentários #, opções e listas ordenadas de chaves repetidas; sem valores por omissão. Prever todas as chaves das tabelas 4 e 5.
+[X] Implementar o parser de configuração: chave = valor, comentários #, opções e listas ordenadas de chaves repetidas; sem valores por omissão. Prever todas as chaves das tabelas 4 e 5.
 [X] Criar configurações válidas de broker1, pub1 e sub1; manter endereços, portas e tópicos fora do código.
 [X] Definir em conjunto o formato binário inicial dos cabeçalhos SubControl e EventCast e a delimitação das mensagens TCP.
 [ ] Implementar sockets TCP/UDP diretamente, sem serializadores de cabeçalhos, bibliotecas pub/sub ou fiabilidade UDP pronta.
