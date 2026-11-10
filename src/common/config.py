@@ -6,6 +6,22 @@
 ## start_after    = 2                          "start_after": 2.0,
 ## publish = north/... qos=1 count=1 rate=1    "publish": [{"topic": "north/...", "qos": 1, ...}]}
 
+
+# Chaves que aparecem exatamente uma vez em cada papel (tabela 4)
+REQUIRED_KEYS = {
+    "broker": {"bind", "control_port", "data_port", "duration", "evict_after"},
+    "publisher": {"broker_control", "log", "start_after", "drain"},
+    "subscriber": {"broker_control", "log", "duration"},
+}
+
+# Chaves que podem aparecer zero ou mais vezes em cada papel (tabela 5)
+LIST_KEYS = {
+    "broker": {"peer"},
+    "publisher": {"publish"},
+    "subscriber": {"subscribe", "at"},
+}
+
+
 def load_config(path, role):
     config = {}
     repeatable_keys = {"publish", "subscribe", "at", "peer"}
@@ -39,6 +55,24 @@ def load_config(path, role):
 
                 config[key] = value
 
+    allowed = REQUIRED_KEYS[role] | LIST_KEYS[role] 
+
+    for key in config:
+        if key not in allowed:
+            raise ValueError(f"{path}: chave '{key}' nao pertence ao papel {role}")
+
+
+    #chaves obrigatorias em falta
+    for key in REQUIRED_KEYS[role]:
+        if key not in config:
+            raise ValueError(f"{path}: falta chave obrigatoria '{key}'")
+
+
+    #listas que nao aparecem no ficheiro ficam vazias
+    for key in LIST_KEYS[role]:
+        if key not in config:
+            config[key] = []
+
     integer_keys = {"control_port", "data_port"}
     time_keys = {"duration", "start_after", "drain", "evict_after"}
 
@@ -49,6 +83,15 @@ def load_config(path, role):
     for key in time_keys: # Verifica se as chaves que devem ser tempos estão presentes e converte
         if key in config:
             config[key] = float(config[key])
+
+    for key in integer_keys:
+        if key in config and not 1 <= config[key] <= 65535:
+            raise ValueError(f"{key} tem de estar entre 1 e 65535")
+
+    # se houver uma chave log e o seu valor nao comecar por /, da erro
+    #serve para garantir que o caminho é absoluto
+    if "log" in config and not config["log"].startswith("/"):
+        raise ValueError(f"{path}: log tem que ser um caminho absoluto")
 
     # exemplo: "10.0.3.20:7310" passa a ("10.0.3.20", 7310)
     if "broker_control" in config: # Verifica se a chave broker_control está presente e converte para inteiro
@@ -76,12 +119,25 @@ def load_config(path, role):
                 name, option_value = option.split('=', 1) #  1 means split only at the first '='
                 options[name] = option_value
 
+
+            for name in ("qos", "count", "rate"):
+                if name not in options:
+                    raise ValueError(f"{path}: falta a opcao '{name}' em publish = {value}")
+
+                
+            if options["qos"] not in ("1", "2"):
+                raise ValueError(f"{path}: qos tem de ser 1 ou 2 em publish = {value}")    
+
             publication = {
                 "topic": topic,
                 "qos": int(options["qos"]),
                 "count": int(options["count"]),
                 "rate": float(options["rate"])
             }
+
+            if publication["count"] <= 0 or publication["rate"] <= 0:
+                raise ValueError(f"{path}: count e rate tem de ser maiores do que 0 em publish = {value}")
+
             publications.append(publication)
 
         config["publish"] = publications
@@ -97,6 +153,11 @@ def load_config(path, role):
             for option in parts[1:]:
                 name, option_value = option.split('=', 1)
                 options[name] = option_value
+
+            if options.get("qos") not in ("1", "2"):
+                raise ValueError(f"{path}: qos tem de ser 1 ou 2 em subscribe = {value}")
+
+        
 
             subscription = {
                 "filter": topic_filter,
@@ -120,6 +181,9 @@ def load_config(path, role):
                 options[name] = option_value
 
             if "subscribe" in options:
+                if options.get("qos") not in ("1", "2"):
+                    raise ValueError(f"{path}: qos tem de ser 1 ou 2 em at = {value}")
+                
                 action = {
                     "time": seconds,
                     "action": "subscribe",
