@@ -1,2 +1,197 @@
 # Estabelecer sessao, descobrir a porta UDP pelo SubControl e gerar conteudo sintetico para cada publish, respeitando count, rate e qos.
 # Esperar start_after desde a sessao; registar cada publicacao original e manter retransmissoes ate confirmar tudo ou esgotar drain apos a ultima publicacao.
+
+# Estabelecer sessão, descobrir a porta UDP pelo SubControl
+# e gerar conteúdo sintético para cada publish, respeitando count, rate e qos.
+# Esperar start_after desde a sessão; registar cada publicação original
+# e manter retransmissões até confirmar tudo ou esgotar drain.
+
+import socket
+import time
+
+from common.delivery_log import write_log
+from protocols import subcontrol, eventcast
+
+
+class Publisher:
+
+    def __init__(self, publisher_id, config):
+
+        # ID do Publisher (ex: pub1)
+        self.publisher_id = publisher_id
+        self.config = config
+
+        # Endereço TCP do Broker
+        self.broker_host, self.broker_control_port = config["broker_control"]
+
+        # Ficheiro onde vamos registar as publicações
+        self.log_path = config["log"]
+
+        # Tempo de espera depois de estabelecer a sessão
+        self.start_after = config["start_after"]
+
+        # Tempo máximo reservado às retransmissões
+        self.drain = config["drain"]
+
+        # Lista de fluxos com tópicos, QoS, count e rate
+        self.publications = config.get("publish", [])
+
+        # Sockets TCP e UDP
+        self.tcp_socket = None
+        self.udp_socket = None
+
+        # ID da sessão atribuído pelo Broker
+        self.session_id = None
+
+        # Porta UDP do Broker
+        self.broker_data_port = None
+
+        # Número de sequência das transmissões
+        self.seq = 0
+
+        # Identificador das publicações
+        self.message_id = 0
+
+    def connect(self):
+
+        # Criar socket UDP e obter a porta atribuída
+        self.udp_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.udp_socket.bind(("0.0.0.0", 0))
+
+        local_data_port = self.udp_socket.getsockname()[1]
+
+        # Estabelecer ligação TCP com o Broker
+        self.tcp_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+
+        self.tcp_socket.connect(
+            (self.broker_host, self.broker_control_port)
+        )
+
+        # Identificar o Publisher perante o Broker
+        hello = subcontrol.Hello(
+            role=subcontrol.ROLE_PUBLISHER,
+            data_port=local_data_port,
+            client_id=self.publisher_id
+        )
+
+        # Enviar mensagem Hello através do TCP
+        self.tcp_socket.sendall(subcontrol.encode(hello))
+
+        # Aguardar a resposta Welcome do Broker
+        reader = subcontrol.FrameReader()
+
+        while True:
+
+            # Receber bytes enviados pelo Broker
+            data = self.tcp_socket.recv(4096)
+
+            # Verificar se o Broker fechou a ligação
+            if not data:
+                raise ConnectionError(
+                    "O Broker fechou a ligação antes do Welcome"
+                )
+
+            # Reconstruir mensagens completas a partir dos bytes
+            messages = reader.feed(data)
+
+            if messages:
+
+                # Obter a primeira mensagem recebida
+                welcome = messages[0]
+
+                # Confirmar que a mensagem é do tipo Welcome
+                if not isinstance(welcome, subcontrol.Welcome):
+                    raise subcontrol.ProtocolError(
+                        "Era esperada uma mensagem Welcome"
+                    )
+
+                # Guardar o ID da sessão atribuído pelo Broker
+                self.session_id = welcome.session_id
+
+                # Guardar a porta UDP do Broker
+                self.broker_data_port = welcome.data_port
+
+                # Terminar o ciclo após receber o Welcome
+                break
+
+
+    def publish(self, topic, qos, payload, log_file):
+
+        # Identificador único da publicação neste processo
+        self.message_id += 1
+
+        # Número de sequência da transmissão
+        self.seq = eventcast.next_seq(self.seq)
+
+        # Construir a publicação
+        message = eventcast.Publish(
+            session_id=self.session_id,
+            seq=self.seq,
+            message_id=self.message_id,
+            qos=qos,
+            topic=topic,
+            payload=payload
+        )
+
+        # Converter a publicação em bytes
+        data = eventcast.encode_publish(message)
+
+        # Enviar por UDP para o Broker
+        self.udp_socket.sendto(
+            data,
+            (self.broker_host, self.broker_data_port)
+        )
+
+        # Registar a publicação original
+        write_log(
+            log_file,
+            self.publisher_id,
+            message.topic,
+            eventcast.format_message_id(message.message_id)
+        )
+
+    
+    # Coordena o funcionamento do publisher
+    def run(self):
+        try:
+            # Estabelecer sessão TCP com o Broker
+            self.connect()
+
+            # Esperar start_after segundos após a sessão
+            time.sleep(self.start_after)
+
+            # Abrir o ficheiro de log
+            with open(self.log_path, "a", encoding="utf-8") as log_file:
+
+                # Percorrer os fluxos definidos na configuração
+                for flow in self.publications:
+                    topic = flow["topic"]
+                    qos = flow["qos"]
+                    count = flow["count"]
+                    rate = flow["rate"]
+
+                    # Intervalo entre publicações
+                    interval = 1.0 / rate
+
+                    # Enviar count publicações
+                    for i in range(count):
+
+                        # Gerar conteúdo sintético
+                        payload = f"reading={i}".encode("utf-8")
+
+                        # Publicar e registar no log
+                        self.publish(topic, qos, payload, log_file)
+
+                        # Esperar até à próxima publicação
+                        if i < count - 1:
+                            time.sleep(interval)
+
+            # Fase 1: ainda não existem retransmissões pendentes
+
+        finally:
+            # Fechar os sockets ao terminar
+            if self.tcp_socket is not None:
+                self.tcp_socket.close()
+
+            if self.udp_socket is not None:
+                self.udp_socket.close()
