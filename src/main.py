@@ -39,7 +39,7 @@ def main(argv):
     elif args.role == "publisher":
         from publisher.publisher import Publisher as Role
     else:
-        from subscriber.subscriber import Subscriver as Role
+        from subscriber.subscriber import Subscriber as Role
 
     Role(args.id, config).run()
     return 0
