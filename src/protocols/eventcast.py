@@ -14,7 +14,6 @@ O seq identifica uma transmissao entre 2 vizinhos, cada emissor usa o seu
 O message_id identifica a publicacao de ponta a ponta e nunca é alterado
 """
 
-from __future__ import annotations # permite usar tipos de retorno da propria classe, mesmo antes de ser definida
 
 import struct 
 from dataclasses import dataclass

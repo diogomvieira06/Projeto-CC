@@ -36,11 +36,11 @@ Critério de conclusão: os três papéis arrancam pelo contrato e a mesma publi
 FASE 2 — PROTOCOLOS E FIABILIDADE SOB PERDA
 Garantir entregas G1 com um publicador, um broker e um subscritor, apesar de perdas na rede, e detetar um subscritor que deixa de confirmar.
 
-[ ] Completar os formatos binários, tipos de mensagem, validação de campos e comprimentos e tratamento de cabeçalhos truncados.
-[ ] Testar a delimitação TCP com mensagens fragmentadas e várias mensagens recebidas juntas.
+[ADIANTADO] Completar os formatos binários, tipos de mensagem, validação de campos e comprimentos e tratamento de cabeçalhos truncados.
+[X] Testar a delimitação TCP com mensagens fragmentadas e várias mensagens recebidas juntas.
 [ ] Escolher e justificar stop-and-wait ou uma janela deslizante com go-back-N/selective repeat.
 [ ] Implementar números de sequência, confirmações, pendências, temporizadores e retransmissões nos dois percursos UDP: publicador–broker e broker–subscritor.
-[ ] Distinguir o identificador de publicação de ponta a ponta do identificador de transmissão; definir o tratamento da volta dos números de sequência.
+[ADIANTADO] Distinguir o identificador de publicação de ponta a ponta do identificador de transmissão; definir o tratamento da volta dos números de sequência.
 [ ] Implementar G1: registar novamente uma publicação recebida novamente, sem eliminação de duplicados neste nível.
 [ ] Fazer o publicador continuar as retransmissões durante drain; terminar antes do prazo quando tudo estiver confirmado.
 [ ] Implementar evict_after: havendo entregas pendentes, expulsar o subscritor que deixa de confirmar durante esse prazo, fechar a sessão TCP e descartar a sua fila.
