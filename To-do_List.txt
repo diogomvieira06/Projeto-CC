@@ -21,14 +21,14 @@ Criar a base do sistema e conseguir enviar uma publicação de um publicador par
 [X] Implementar o parser de configuração: chave = valor, comentários #, opções e listas ordenadas de chaves repetidas; sem valores por omissão. Prever todas as chaves das tabelas 4 e 5.
 [X] Criar configurações válidas de broker1, pub1 e sub1; manter endereços, portas e tópicos fora do código.
 [X] Definir em conjunto o formato binário inicial dos cabeçalhos SubControl e EventCast e a delimitação das mensagens TCP.
-[ ] Implementar sockets TCP/UDP diretamente, sem serializadores de cabeçalhos, bibliotecas pub/sub ou fiabilidade UDP pronta.
-[ ] Implementar identificação e estabelecimento de sessão; comunicar pelo SubControl a porta UDP do broker antes de usar EventCast.
-[ ] Permitir o registo do publicador e a subscrição de um tópico pelo subscritor.
-[ ] Gerar conteúdo sintético conforme publish (count, rate e qos), respeitando start_after contado após estabelecer a sessão.
-[ ] Encaminhar a primeira publicação do publicador para o broker e deste para o subscritor interessado.
-[ ] Escrever logs de publicador e subscritor no formato <timestamp_ms> <id> <topico> <message_id>, com tempo Unix em milissegundos e flush por linha; preservar o message_id. O broker não escreve este registo.
-[ ] Implementar terminação automática por duration e o ciclo de vida do publicador com drain após a última publicação; não usar menus, teclado, daemons ou processos desligados do grupo original.
-[ ] Verificar numa captura a sessão TCP e a primeira entrega UDP; comparar os dois logs.
+[X] Implementar sockets TCP/UDP diretamente, sem serializadores de cabeçalhos, bibliotecas pub/sub ou fiabilidade UDP pronta.
+[X] Implementar identificação e estabelecimento de sessão; comunicar pelo SubControl a porta UDP do broker antes de usar EventCast.
+[X] Permitir o registo do publicador e a subscrição de um tópico pelo subscritor.
+[X] Gerar conteúdo sintético conforme publish (count, rate e qos), respeitando start_after contado após estabelecer a sessão.
+[X] Encaminhar a primeira publicação do publicador para o broker e deste para o subscritor interessado.
+[X] Escrever logs de publicador e subscritor no formato <timestamp_ms> <id> <topico> <message_id>, com tempo Unix em milissegundos e flush por linha; preservar o message_id. O broker não escreve este registo.
+[X] Implementar terminação automática por duration e o ciclo de vida do publicador com drain após a última publicação; não usar menus, teclado, daemons ou processos desligados do grupo original.
+[X] Verificar numa captura a sessão TCP e a primeira entrega UDP; comparar os dois logs.
 [ ] Documentar no relatório a arquitetura, os processos, as ligações e o estado mantido por cada papel.
 
 Critério de conclusão: os três papéis arrancam pelo contrato e a mesma publicação aparece no log do publicador e no do subscritor.
