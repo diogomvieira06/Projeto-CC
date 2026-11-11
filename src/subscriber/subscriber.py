@@ -71,19 +71,8 @@ class Subscriber:
             client_id=self.subscriber_id#id do subscritor
         )
 
-        self.tcp_socket.sendall(subcontrol.endcode(hello)) #envia mensagem Hello para o broker de controlo por TCP
+        self.tcp_socket.sendall(subcontrol.encode(hello)) #envia mensagem Hello para o broker de controlo por TCP
         
-
-        self.tcp_socket.connect(self.broker_control) # Estabelecer ligacao TCP com o broker de controlo
-
-        hello = subcontrol.Hello( # Criar mensagem Hello para o broker de controlo
-            role=subcontrol.ROLE_SUBSCRIBER, # Indicar que o papel do cliente e subscritor
-            data_port=self.local_data_port, # Porta de dados local do subscritor
-            client_id=self.subscriber_id # Identificador do subscritor
-        )
-
-        self.tcp_socket.sendall(subcontrol.encode(hello)) # Enviar mensagem Hello para o broker de controlo por TCP
-
 
     def receive_control_messages(self):
         while not self.control_messages: # Continuar a receber mensagens de controlo enquanto a lista estiver vazia
