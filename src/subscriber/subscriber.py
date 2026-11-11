@@ -1,14 +1,19 @@
 # Estabelecer sessao, aplicar subscribe e acoes at contadas desde o arranque, receber publicacoes e terminar apos duration.
 # Confirmar entregas e registar repeticoes em G1; em G2, registar cada publicacao uma unica vez, sem exigir ordenacao (secs. 4 e 5.2).
+
+#O subscritor é o processo que recebe as publicações: abre uma sessão com o broker, 
+# diz-lhe que tópicos quer, e escreve no log cada publicação que chega, até acabar o tempo (duration).
+
+
 import socket
 import time
 import select
 from protocols import subcontrol
 from protocols import eventcast
 from common.delivery_log import write_log
-from subscriber.subscriber import Subscriber as Role
 
 class Subscriber:
+    ##__init__ guarda as as informcacoes do suncritor
     def __init__(self, subscriber_id, config):
         self.subscriber_id = subscriber_id # Identificador do subscritor
 
@@ -39,11 +44,35 @@ class Subscriber:
         self.local_data_port = self.udp_socket.getsockname()[1] # Obter a porta local escolhida pelo sistema
 
     #ligar subscriber ao broker
-    def connect_to_broker(self):
-        self.tcp_socket = socket.socket(
-            socket.AF_INET, # Familia de enderecos IPv4
-            socket.SOCK_STREAM # Criar socket TCP
+    def connect_to_broker(self, deadline):
+        while True: 
+            self.tcp_socket = socket.socket(
+                socket.AF_INET, # familia de enderecos IPv4
+                socket.SOCK_STREAM # criar socket TCP
+            )
+
+            try:
+                self.tcp_socket.connect(self.broker_control)# tenta ligar ao broker
+                break
+
+            except OSError: #broker ainda nao esta a escuta
+                self.tcp_socket.close()
+                self.tcp_socket = None
+
+                if time.monotonic() >= deadline:
+                    raise
+
+                time.sleep(0.5) # espera antes de tentar outra vez
+
+        #Criar mensagem Hello para o broker de controlo
+        hello = subcontrol.Hello(
+            role=subcontrol.ROLE_SUBSCRIBER,#indicar q o papel do cliente e subscritor
+            data_port=self.local_data_port,# porta de dados local do subscritor
+            client_id=self.subscriber_id#id do subscritor
         )
+
+        self.tcp_socket.sendall(subcontrol.endcode(hello)) #envia mensagem Hello para o broker de controlo por TCP
+        
 
         self.tcp_socket.connect(self.broker_control) # Estabelecer ligacao TCP com o broker de controlo
 
@@ -187,7 +216,7 @@ class Subscriber:
             self.open_udp_socket()
 
             # Estabelecer ligação TCP e receber Welcome
-            self.connect_to_broker()
+            self.connect_to_broker(end_time)
             self.receive_welcome()
 
             # Aplicar subscrições iniciais
