@@ -24,6 +24,9 @@ MAX_TOPIC_SIZE = 255
 MAX_UINT32 = 0xFFFFFFFF
 VERSION = 1
 TYPE_PUBLISH = 1
+TYPE_ACK = 2
+_ACK_HEADER = struct.Struct("!BBII")
+ACK_HEADER_SIZE = _ACK_HEADER.size
  
 _HEADER = struct.Struct("!BBBBIIIH") # cabecalho binario
 HEADER_SIZE = _HEADER.size # 18 bytes
@@ -41,6 +44,11 @@ class Publish:
     qos: int ## neste caso é 1 ou 2, quality of service
     topic: str # de q assunto é a publicacao
     payload: bytes = b"" # payload vazio por defeito, para permitir publicacoes sem conteudo
+
+@dataclass(frozen=True)
+class Ack:
+    session_id: int
+    seq: int
 
 def next_seq(seq: int) -> int:
     """Numero de sequencia seguinte, voltando a 0 depois de 2^32 - 1."""
@@ -110,4 +118,33 @@ def decode_publish(datagram: bytes) -> Publish:
     except UnicodeDecodeError as exc:
         raise ProtocolError("topico nao e UTF-8 valido") from exc
     return Publish(session_id, seq, message_id, qos, topic, bytes(datagram[topic_end:]))
- 
+
+
+def encode_ack(message: Ack) -> bytes:
+    """Transforma um ACK num datagrama UDP."""
+
+    _check_uint32("session_id", message.session_id)
+    _check_uint32("seq", message.seq)
+
+    return _ACK_HEADER.pack(
+        VERSION,
+        TYPE_ACK,
+        message.session_id,
+        message.seq
+    )
+
+def decode_ack(datagram: bytes) -> Ack:
+    """Interpreta um ACK recebido por UDP."""
+
+    if len(datagram) != ACK_HEADER_SIZE:
+        raise ProtocolError("ACK com tamanho invalido")
+
+    version, msg_type, session_id, seq = _ACK_HEADER.unpack(datagram)
+
+    if version != VERSION:
+        raise ProtocolError("Versao de ACK invalida")
+
+    if msg_type != TYPE_ACK:
+        raise ProtocolError("Tipo de mensagem invalido")
+
+    return Ack(session_id, seq)

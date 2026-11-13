@@ -1,5 +1,6 @@
 # Gerir sessoes TCP, sockets UDP e entregas aos interessados, com filas e confirmacoes independentes por destinatario.
 # Aplicar duration e evict_after: fechar a sessao e descartar pendencias do subscritor inativo no prazo exigido; nao escrever registo de entregas do broker.
+
 import selectors
 import socket
 import time
@@ -20,6 +21,8 @@ class Client:
         self.client_id = None
         self.data_adress = None # (ip, porta UDP)
         self.seq = 0 # nr de sequencia das entregas a este cliente
+        # Instante desde o qual existem entregas sem confirmacao
+        self.unconfirmed_since = None
 
 
 class Broker:
@@ -27,7 +30,6 @@ class Broker:
     def __init__(self, broker_id, config):
         # Inicializa o broker
         self.broker_id = broker_id
-
         self.bind = config["bind"]
         self.control_port = (config["control_port"])
         self.data_port = (config["data_port"])
@@ -43,7 +45,11 @@ class Broker:
         self.next_session_id = 1
         self.subscriptions = SubscriptionTable()
 
+        # Transmissoes pendentes de confirmacao
+        self.pending = {}
 
+        # Tempo de espera por um ACK antes de retransmitir !!!! importante, pois nao sabemos quanto tempo demora a transmissao
+        self.retry_interval = 1.0
 
     def start(self):
         # Socket TCP para o protocolo SubControl
@@ -60,8 +66,6 @@ class Broker:
         self.selector.register(self.tcp_socket, selectors.EVENT_READ, data="listen")
         self.selector.register(self.udp_socket, selectors.EVENT_READ, data="udp")
 
- 
-    
     def run(self):
         self.start()
         end_time = time.monotonic() + self.duration
@@ -69,8 +73,45 @@ class Broker:
         try:
             while time.monotonic() < end_time:
                 remaining = end_time - time.monotonic()
-                events = self.selector.select(timeout=max(0, remaining))
 
+                # Tempo maximo de espera ate terminar o Broker
+                timeout = max(0, remaining)
+
+                # Se existirem transmissoes pendentes, acordar
+                # quando chegar o proximo timeout de retransmissao
+                if self.pending:
+                    next_retry = min(
+                        sent_at + self.retry_interval
+                        for datagram, address, sent_at in self.pending.values()
+                    )
+
+                    timeout = min(
+                        timeout,
+                        max(0, next_retry - time.monotonic())
+                    )
+
+                # Verificar quando termina o prazo de evict_after
+                next_evict = min(
+                    (
+                        client.unconfirmed_since + self.evict_after
+                        for client in self.clients
+                        if client.role == subcontrol.ROLE_SUBSCRIBER
+                        and client.unconfirmed_since is not None
+                    ),
+                    default=None
+                )
+
+                # Acordar tambem quando chegar o prazo de expulsao
+                if next_evict is not None:
+                    timeout = min(
+                        timeout,
+                        max(0, next_evict - time.monotonic())
+                    )
+
+                # Esperar por eventos TCP ou UDP
+                events = self.selector.select(timeout=timeout)
+
+                # Processar os eventos recebidos
                 for key, _mask in events:
                     if key.data == "listen":
                         self.accept_client()
@@ -78,9 +119,17 @@ class Broker:
                         self.handle_datagram()
                     else:
                         self.handle_client(key.data)  # key.data e o Client desse socket
+
+                # Expulsar Subscribers que ultrapassaram evict_after
+                self.evict_inactive()
+
+                # Verificar se existem publicacoes para retransmitir
+                self.retransmit_pending()
+
         finally:
             for client in list(self.clients):
                 self.close_client(client)
+
             self.selector.close()
             self.tcp_socket.close()
             self.udp_socket.close()
@@ -91,6 +140,7 @@ class Broker:
     def accept_client(self):
         sock, adress = self.tcp_socket.accept()
         client = Client(sock, adress)
+
         self.clients.add(client)
         self.selector.register(sock, selectors.EVENT_READ, data=client)
 
@@ -120,18 +170,21 @@ class Broker:
     #trata da mensagem SubControl
     def handle_message(self, client, message):
         """Trata uma mensagem SubControl; devolve False se a ligacao deve ser fechada."""
-        if isinstance(message, subcontrol.Hello):# verifica se o cliente ja tinha a sessao aberta
+
+        if isinstance(message, subcontrol.Hello): # verifica se o cliente ja tinha a sessao aberta
             if client.session_id is not None:
                 return False  # segundo HELLO na mesma ligacao
+
             client.session_id = self.next_session_id
             self.next_session_id += 1
             client.role = message.role
             client.client_id = message.client_id
 
             # O IP vem da ligacao TCP; a porta UDP vem do HELLO
-            client.data_adress = (client.adress[0], message.data_port)# serve para enviar publicacoes a este subscritor
+            client.data_adress = (client.adress[0], message.data_port) # serve para enviar publicacoes a este subscritor
             self.sessions[client.session_id] = client
-            self.send(client, subcontrol.Welcome(client.session_id, self.data_port))# envia a mensagem de boas vindas com o id da sessao e a porta UDP do broker
+
+            self.send(client, subcontrol.Welcome(client.session_id, self.data_port)) # envia a mensagem de boas vindas com o id da sessao e a porta UDP do broker
             return True
 
         if client.session_id is None:
@@ -142,6 +195,7 @@ class Broker:
             if client.role != subcontrol.ROLE_SUBSCRIBER:
                 self.send(client, subcontrol.SubAck(subcontrol.STATUS_ERROR))
                 return True
+
             self.subscriptions.add(client.session_id, message.topic_filter, message.qos)
             self.send(client, subcontrol.SubAck(subcontrol.STATUS_OK))
             return True
@@ -169,14 +223,23 @@ class Broker:
     # limpa tudo o que o broker guardava sobre o cliente
     def close_client(self, client):
         self.clients.discard(client)
+
         if client.session_id is not None:
             self.sessions.pop(client.session_id, None)
             self.subscriptions.remove_all(client.session_id)
+
+            # Eliminar transmissoes pendentes deste cliente
+            for key in list(self.pending):
+                if key[0] == client.session_id:
+                    self.pending.pop(key, None)
+
             client.session_id = None
+
         try:
             self.selector.unregister(client.sock)
         except (KeyError, ValueError):
             pass  # ja nao estava registado
+
         client.sock.close()
 
     # --- Plano de dados (UDP) ---
@@ -186,26 +249,98 @@ class Broker:
     def handle_datagram(self):
         data, _adress = self.udp_socket.recvfrom(65535)
 
+        # Verificar se o datagrama tem os campos version e type
+        if len(data) < 2:
+            return
+
+        # Verificar se o datagrama recebido e um ACK
+        if data[1] == eventcast.TYPE_ACK:
+
+            try:
+                ack = eventcast.decode_ack(data)
+            except eventcast.ProtocolError:
+                return
+
+            # Procurar a sessao correspondente
+            client = self.sessions.get(ack.session_id)
+
+            # Verificar se a sessao existe
+            if client is None:
+                return
+
+            # Verificar se a sessao pertence a um Subscriber
+            if client.role != subcontrol.ROLE_SUBSCRIBER:
+                return
+
+            # Verificar se o ACK veio do endereco UDP desse cliente
+            if client.data_adress != _adress:
+                return
+
+            # Identificar a transmissao confirmada
+            key = (ack.session_id, ack.seq)
+
+            # Remover a transmissao da lista de pendentes
+            confirmed = self.pending.pop(key, None)
+
+            # Atualizar o temporizador apenas se o ACK confirmou
+            # uma transmissao que ainda estava pendente
+            if confirmed is not None:
+
+                # Verificar se ainda existem transmissoes pendentes
+                has_pending = any(
+                    session_id == client.session_id
+                    for session_id, seq in self.pending
+                )
+
+                if has_pending:
+                    # O Subscriber confirmou uma entrega, logo continua ativo
+                    client.unconfirmed_since = time.monotonic()
+                else:
+                    # Todas as transmissoes deste Subscriber foram confirmadas
+                    client.unconfirmed_since = None
+
+            # O ACK ja foi tratado
+            return
+
+        # Codigo que ja existia para receber publicacoes
         try:
             publication = eventcast.decode_publish(data)
         except eventcast.ProtocolError:
             return  # datagrama invalido: descarta
 
-        # So se aceitam publicacoes de um publicador com sessao aberta
+                # So se aceitam publicacoes de um publicador com sessao aberta
         publisher = self.sessions.get(publication.session_id)
+
         if publisher is None or publisher.role != subcontrol.ROLE_PUBLISHER:
             return
 
+        # Confirmar que a publicacao veio do endereco UDP do Publisher
+        if publisher.data_adress != _adress:
+            return
+
+        # Criar ACK para confirmar a rececao da publicacao
+        ack = eventcast.Ack(
+            session_id=publication.session_id,
+            seq=publication.seq
+        )
+
+        # Enviar ACK ao Publisher
+        self.udp_socket.sendto(
+            eventcast.encode_ack(ack),
+            _adress
+        )
+
         #pede a tabela os interessados e entrega uma copia a cada um
         interested = self.subscriptions.interested(publication.topic, publication.qos)
+
         for session_id, qos in interested.items():
             self.deliver(self.sessions[session_id], publication, qos)
 
-
-    
     def deliver(self, subscriber, publication, qos):
         """Envia uma copia da publicacao a um subscritor."""
+
         subscriber.seq = eventcast.next_seq(subscriber.seq)
+
         copy = eventcast.Publish(
             session_id=subscriber.session_id,     # sessao a que esta entrega pertence
             seq=subscriber.seq,                   # seq proprio do broker para este subscritor
@@ -214,4 +349,63 @@ class Broker:
             topic=publication.topic,
             payload=publication.payload,
         )
-        self.udp_socket.sendto(eventcast.encode_publish(copy), subscriber.data_adress)
+
+        # Converter a publicacao em bytes
+        datagram = eventcast.encode_publish(copy)
+
+        # Identificar a transmissao
+        key = (subscriber.session_id, copy.seq)
+
+        # Guardar o instante em que enviamos a publicacao
+        now = time.monotonic()
+
+        # Iniciar o temporizador se ainda nao existir
+        if subscriber.unconfirmed_since is None:
+            subscriber.unconfirmed_since = now
+
+        # Guardar a transmissao enquanto aguardamos o ACK
+        self.pending[key] = (
+            datagram,
+            subscriber.data_adress,
+            now
+        )
+
+        # Enviar a publicacao ao Subscriber
+        self.udp_socket.sendto(datagram, subscriber.data_adress)
+
+    def retransmit_pending(self):
+        # Obter o instante atual
+        now = time.monotonic()
+
+        # Percorrer as transmissoes pendentes de ACK
+        for key, (datagram, address, sent_at) in list(self.pending.items()):
+
+            # Verificar se o tempo de espera terminou
+            if now - sent_at >= self.retry_interval:
+
+                # Retransmitir o mesmo datagrama
+                self.udp_socket.sendto(datagram, address)
+
+                # Atualizar o instante da ultima transmissao
+                self.pending[key] = (datagram, address, now)
+
+    def evict_inactive(self):
+        # Obter o instante atual
+        now = time.monotonic()
+
+        # Percorrer os clientes ligados
+        for client in list(self.clients):
+
+            # Apenas os Subscribers podem ser expulsos por falta de ACK
+            if client.role != subcontrol.ROLE_SUBSCRIBER:
+                continue
+
+            # Ignorar Subscribers sem transmissoes pendentes
+            if client.unconfirmed_since is None:
+                continue
+
+            # Verificar se ultrapassou o tempo permitido sem confirmar
+            if now - client.unconfirmed_since >= self.evict_after:
+
+                # Fechar a sessao e eliminar as transmissoes pendentes
+                self.close_client(client)

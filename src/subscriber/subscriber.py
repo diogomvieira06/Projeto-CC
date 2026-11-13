@@ -164,6 +164,18 @@ class Subscriber:
         # Identificar a publicação
         message_key = (message.topic, message.message_id)
 
+        # Criar ACK da publicação recebida
+        ack = eventcast.Ack(
+            session_id=message.session_id,
+            seq=message.seq
+        )
+
+        # Enviar confirmação ao Broker por UDP
+        self.udp_socket.sendto(
+            eventcast.encode_ack(ack),
+            address
+        )
+
         # G2: não registar a mesma publicação duas vezes
         if message.qos == 2:
 

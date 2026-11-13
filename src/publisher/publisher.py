@@ -52,11 +52,22 @@ class Publisher:
         # Identificador das publicações
         self.message_id = 0
 
+        # Publicacoes enviadas que ainda aguardam ACK do Broker
+        # seq -> (datagram, sent_at)
+        self.pending = {}
+
+        # Tempo de espera por ACK antes de retransmitir
+        self.retry_interval = 1.0
+        
+
     def connect(self):
 
         # Criar socket UDP e obter a porta atribuída
         self.udp_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.udp_socket.bind(("0.0.0.0", 0))
+
+        # Permitir verificar ACKs sem bloquear o Publisher
+        self.udp_socket.setblocking(False)
 
         local_data_port = self.udp_socket.getsockname()[1]
 
@@ -136,7 +147,13 @@ class Publisher:
         # Converter a publicação em bytes
         data = eventcast.encode_publish(message)
 
-        # Enviar por UDP para o Broker
+        # Guardar a publicacao enquanto aguardamos o ACK
+        self.pending[message.seq] = (
+            data,
+            time.monotonic()
+        )
+
+        #  Enviar por UDP para o Broker
         self.udp_socket.sendto(
             data,
             (self.broker_host, self.broker_data_port)
@@ -150,7 +167,86 @@ class Publisher:
             eventcast.format_message_id(message.message_id)
         )
 
-    
+
+    def receive_acks(self):
+
+        # Verificar os ACKs recebidos sem bloquear
+        while True:
+            try:
+                data, address = self.udp_socket.recvfrom(65535)
+
+            # Nao existem mais datagramas para receber
+            except BlockingIOError:
+                break
+
+            # Verificar se o datagrama veio do Broker
+            if address[0] != socket.gethostbyname(self.broker_host):
+                continue
+
+            if address[1] != self.broker_data_port:
+                continue
+
+            # Interpretar o ACK recebido
+            try:
+                ack = eventcast.decode_ack(data)
+            except eventcast.ProtocolError:
+                continue
+
+            # Verificar se o ACK pertence a esta sessao
+            if ack.session_id != self.session_id:
+                continue
+
+            # Remover a publicacao confirmada
+            self.pending.pop(ack.seq, None)
+
+    def retransmit_pending(self):
+
+        # Obter o instante atual
+        now = time.monotonic()
+
+        # Percorrer as publicacoes pendentes de ACK
+        for seq, (data, sent_at) in list(self.pending.items()):
+
+            # Verificar se terminou o tempo de espera pelo ACK
+            if now - sent_at >= self.retry_interval:
+
+                # Retransmitir exatamente o mesmo datagrama
+                self.udp_socket.sendto(
+                    data,
+                    (self.broker_host, self.broker_data_port)
+                )
+
+                # Atualizar o instante da ultima transmissao
+                self.pending[seq] = (data, now)
+
+
+    def wait_with_reliability(self, seconds, stop_when_confirmed=False):
+
+        # Calcular o instante em que termina a espera
+        end_time = time.monotonic() + seconds
+
+        while time.monotonic() < end_time:
+
+            # Verificar se chegaram ACKs do Broker
+            self.receive_acks()
+
+            # Retransmitir publicacoes ainda nao confirmadas
+            self.retransmit_pending()
+
+            # Durante o drain, terminar se tudo estiver confirmado
+            if stop_when_confirmed and not self.pending:
+                break
+
+            # Esperar um pouco sem bloquear durante muito tempo
+            remaining = end_time - time.monotonic()
+
+            if remaining > 0:
+                time.sleep(min(0.05, remaining))
+
+        # Processar ACKs que chegaram no final da espera
+        self.receive_acks()
+
+
     # Coordena o funcionamento do publisher
     def run(self):
         try:
@@ -158,7 +254,7 @@ class Publisher:
             self.connect()
 
             # Esperar start_after segundos após a sessão
-            time.sleep(self.start_after)
+            self.wait_with_reliability(self.start_after)
 
             # Abrir o ficheiro de log
             with open(self.log_path, "a", encoding="utf-8") as log_file:
@@ -182,11 +278,17 @@ class Publisher:
                         # Publicar e registar no log
                         self.publish(topic, qos, payload, log_file)
 
-                        # Esperar até à próxima publicação
+                        # Verificar ACKs e retransmitir enquanto aguardamos
+                        # pela proxima publicacao
                         if i < count - 1:
-                            time.sleep(interval)
+                            self.wait_with_reliability(interval)
 
-            # Fase 1: ainda não existem retransmissões pendentes
+                # Apos a ultima publicacao, aguardar ate drain segundos
+                # para confirmar ou retransmitir publicacoes pendentes
+                self.wait_with_reliability(
+                    self.drain,
+                    stop_when_confirmed=True
+                )
 
         finally:
             # Fechar os sockets ao terminar
