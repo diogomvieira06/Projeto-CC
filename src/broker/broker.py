@@ -66,6 +66,8 @@ class Broker:
         self.selector.register(self.tcp_socket, selectors.EVENT_READ, data="listen")
         self.selector.register(self.udp_socket, selectors.EVENT_READ, data="udp")
 
+
+
     def run(self):
         self.start()
         end_time = time.monotonic() + self.duration
@@ -336,6 +338,8 @@ class Broker:
         for session_id, qos in interested.items():
             self.deliver(self.sessions[session_id], publication, qos)
 
+
+    #guarda  copia em pending antes de a enviar
     def deliver(self, subscriber, publication, qos):
         """Envia uma copia da publicacao a um subscritor."""
 
@@ -373,6 +377,7 @@ class Broker:
         # Enviar a publicacao ao Subscriber
         self.udp_socket.sendto(datagram, subscriber.data_adress)
 
+    #reenvia as entregas nao confirmadas ha mais de 1 segundo
     def retransmit_pending(self):
         # Obter o instante atual
         now = time.monotonic()

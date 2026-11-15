@@ -72,11 +72,27 @@ class Publisher:
         local_data_port = self.udp_socket.getsockname()[1]
 
         # Estabelecer ligação TCP com o Broker
-        self.tcp_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        # enquanto o Broker ainda nao estiver a escuta
+        #tenta ligar, se o broker ainda nao estiver a escurta, fecha o socket, espera meio segundo e tenta com um socket novo
+        deadline = time.monotonic() + self.start_after + self.drain#é o tempo q o proprio publicador fica vivo sem contar com as publicacoes
 
-        self.tcp_socket.connect(
-            (self.broker_host, self.broker_control_port)
-        )
+        while True:
+            self.tcp_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+
+            try:
+                self.tcp_socket.connect(
+                    (self.broker_host, self.broker_control_port)
+                )
+                break # Ligou: sai do ciclo
+
+            except OSError: # Broker ainda nao esta a escuta
+                self.tcp_socket.close()
+                self.tcp_socket = None
+
+                if time.monotonic() >= deadline: # Esgotou o tempo: desiste
+                    raise
+
+                time.sleep(0.5) # Espera um pouco antes de tentar outra vez
 
         # Identificar o Publisher perante o Broker
         hello = subcontrol.Hello(
@@ -168,6 +184,7 @@ class Publisher:
         )
 
 
+    #le os acks que chegaram e retira de pending as publicacoes confirmadas
     def receive_acks(self):
 
         # Verificar os ACKs recebidos sem bloquear
@@ -199,6 +216,7 @@ class Publisher:
             # Remover a publicacao confirmada
             self.pending.pop(ack.seq, None)
 
+    #reenvia o mesmo datagrama de cada publicacao q nao foi confirmada em retry_interval(1 segundo)
     def retransmit_pending(self):
 
         # Obter o instante atual
@@ -220,6 +238,7 @@ class Publisher:
                 self.pending[seq] = (data, now)
 
 
+    #substitui os time.sleep. Em vez de dormir, fica a verificar ACK e a retransmitir, de 50 a 50 ms
     def wait_with_reliability(self, seconds, stop_when_confirmed=False):
 
         # Calcular o instante em que termina a espera
@@ -241,7 +260,7 @@ class Publisher:
             remaining = end_time - time.monotonic()
 
             if remaining > 0:
-                time.sleep(min(0.05, remaining))
+                time.sleep(min(0.05, remaining))#50 ms
 
         # Processar ACKs que chegaram no final da espera
         self.receive_acks()
@@ -257,7 +276,7 @@ class Publisher:
             self.wait_with_reliability(self.start_after)
 
             # Abrir o ficheiro de log
-            with open(self.log_path, "a", encoding="utf-8") as log_file:
+            with open(self.log_path, "w", encoding="utf-8") as log_file:
 
                 # Percorrer os fluxos definidos na configuração
                 for flow in self.publications:

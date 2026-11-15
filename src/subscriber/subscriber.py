@@ -149,6 +149,8 @@ class Subscriber:
             )
 
 
+    # o subscriber envia um ACK ao broker com o session_id e seq da publicacao recebida para confirmar que receber a publicacao
+    # o ACK é enviado antes da verificacao de duplicados do G2
     def receive_publication(self, log_file):
 
         # Receber publicação UDP
