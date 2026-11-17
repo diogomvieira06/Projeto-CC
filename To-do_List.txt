@@ -45,7 +45,7 @@ Garantir entregas G1 com um publicador, um broker e um subscritor, apesar de per
 [X] Fazer o publicador continuar as retransmissões durante drain; terminar antes do prazo quando tudo estiver confirmado.
 [X] Implementar evict_after: havendo entregas pendentes, expulsar o subscritor que deixa de confirmar durante esse prazo, fechar a sessão TCP e descartar a sua fila.
 [X] Confirmar em captura que o broker responde ao estabelecimento da sessão antes do primeiro datagrama de cada cliente.
-[ ] Testar várias publicações seguidas e perdas de dados/confirmações; comparar publicações e entregas nos logs e observar as retransmissões.
+[X] Testar várias publicações seguidas e perdas de dados/confirmações; comparar publicações e entregas nos logs e observar as retransmissões.
 [ ] Pausar e retomar o grupo de processos do subscritor com SIGSTOP/SIGCONT: abaixo de evict_after deve recuperar as entregas; acima deve ser expulso.
 [ ] Verificar que um subscritor expulso não entrega publicações criadas depois do fecho da sessão.
 [ ] Documentar campos, trocas, mecanismo, valores dos temporizadores e resultados; acrescentar diagramas de sequência com valores concretos.

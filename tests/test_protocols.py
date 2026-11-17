@@ -136,5 +136,74 @@ class EventCastTests(unittest.TestCase):
         self.assertEqual(ec.decode_publish(datagram), self.message)
 
 
+class EventCastAckTests(unittest.TestCase):
+    """Confirmacoes da fase 2: confirmam uma transmissao (session_id, seq)."""
+
+    def test_round_trip(self):
+        ack = ec.Ack(session_id=3, seq=41)
+        self.assertEqual(ec.decode_ack(ec.encode_ack(ack)), ack)
+
+    def test_exact_bytes(self):
+        # version 1 | type 2 (ACK) | session_id 3 | seq 41
+        self.assertEqual(
+            ec.encode_ack(ec.Ack(3, 41)),
+            bytes([1, 2, 0, 0, 0, 3, 0, 0, 0, 41]),
+        )
+        self.assertEqual(ec.ACK_HEADER_SIZE, 10)
+
+    def test_largest_sequence_number(self):
+        ack = ec.Ack(ec.MAX_UINT32, ec.MAX_UINT32)
+        self.assertEqual(ec.decode_ack(ec.encode_ack(ack)), ack)
+
+    def test_out_of_range_values_are_rejected(self):
+        for ack in (ec.Ack(-1, 0), ec.Ack(0, ec.MAX_UINT32 + 1)):
+            with self.subTest(ack=ack), self.assertRaises(ec.ProtocolError):
+                ec.encode_ack(ack)
+
+    def test_wrong_sizes_are_rejected(self):
+        datagram = ec.encode_ack(ec.Ack(3, 41))
+        for wrong in (b"", datagram[:9], datagram + b"x"):
+            with self.subTest(size=len(wrong)), self.assertRaises(ec.ProtocolError):
+                ec.decode_ack(wrong)
+
+    def test_wrong_version_or_type_is_rejected(self):
+        datagram = ec.encode_ack(ec.Ack(3, 41))
+        for index, value in ((0, 9), (1, ec.TYPE_PUBLISH)):
+            corrupted = bytearray(datagram)
+            corrupted[index] = value
+            with self.subTest(index=index), self.assertRaises(ec.ProtocolError):
+                ec.decode_ack(bytes(corrupted))
+
+    def test_publish_and_ack_are_told_apart_by_type(self):
+        # O broker recebe PUBLISH e ACK no mesmo socket UDP e distingue-os pelo 2.o byte
+        publish = ec.encode_publish(ec.Publish(1, 1, 1, 1, "a/b/c", b"x"))
+        ack = ec.encode_ack(ec.Ack(1, 1))
+        self.assertEqual(publish[1], ec.TYPE_PUBLISH)
+        self.assertEqual(ack[1], ec.TYPE_ACK)
+        with self.assertRaises(ec.ProtocolError):
+            ec.decode_publish(ack)
+        with self.assertRaises(ec.ProtocolError):
+            ec.decode_ack(publish)
+
+    def test_udp_round_trip_publish_then_ack(self):
+        # Um salto completo: o emissor envia PUBLISH, o recetor responde com ACK do mesmo seq
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as receiver, \
+                socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+            receiver.bind(("127.0.0.1", 0))
+            sender.bind(("127.0.0.1", 0))
+            receiver.settimeout(2)
+            sender.settimeout(2)
+
+            publish = ec.Publish(7, 5, 1000, 1, "north/station7/temperature", b"21.5")
+            sender.sendto(ec.encode_publish(publish), receiver.getsockname())
+
+            data, origin = receiver.recvfrom(ec.MAX_DATAGRAM_SIZE)
+            received = ec.decode_publish(data)
+            receiver.sendto(ec.encode_ack(ec.Ack(received.session_id, received.seq)), origin)
+
+            data, _ = sender.recvfrom(ec.MAX_DATAGRAM_SIZE)
+            self.assertEqual(ec.decode_ack(data), ec.Ack(7, 5))
+
+
 if __name__ == "__main__":
     unittest.main()
