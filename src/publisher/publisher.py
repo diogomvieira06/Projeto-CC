@@ -11,7 +11,7 @@ import time
 
 from common.delivery_log import write_log
 from protocols import subcontrol, eventcast
-
+from collections import deque
 
 class Publisher:
 
@@ -55,10 +55,36 @@ class Publisher:
         # Publicacoes enviadas que ainda aguardam ACK do Broker
         # seq -> (datagram, sent_at)
         self.pending = {}
+        # Publicacoes que ainda aguardam oportunidade de envio
+        # Cada entrada contem (topic, qos, payload)
+        self.queued = deque()
 
+        # Instante a partir do qual podemos enviar a proxima publicacao
+        self.next_send_at = 0.0
+
+        # Instante em que foi enviada a ultima publicacao original
+        self.last_publish_at = None
+        
         # Tempo de espera por ACK antes de retransmitir
         self.retry_interval = 1.0
-        
+
+        # Janela de congestao (TCP Reno)
+        self.cwnd = 1.0
+
+        # Limiar entre Slow Start e Congestion Avoidance
+        self.ssthresh = 8.0
+
+        #  Tamanho maximo permitido para a janela
+        self.max_window = 32
+
+        # Primeiro numero de sequencia da janela
+        self.send_base = 1
+
+        # Transmissoes confirmadas fora de ordem
+        self.acked = set() 
+
+        # Publicacoes pendentes quando ocorreu a ultima reducao da janela
+        self.recovery_pending = set()
 
     def connect(self):
 
@@ -174,6 +200,10 @@ class Publisher:
             data,
             (self.broker_host, self.broker_data_port)
         )
+        
+        # Guardar o instante do envio da publicacao original
+        self.last_publish_at = time.monotonic()
+
 
         # Registar a publicação original
         write_log(
@@ -213,20 +243,57 @@ class Publisher:
             if ack.session_id != self.session_id:
                 continue
 
+            # !!!!!!!!!importante!!!!!!!!!!!!!!!!Ignorar ACKs de transmissoes que ja nao estao pendentes
+            # -Se recebermos duas vezes o ACK da mesma publicação, não podemos aumentar a janela duas vezes.
+            if ack.seq not in self.pending:
+                continue
+
             # Remover a publicacao confirmada
             self.pending.pop(ack.seq, None)
 
-    #reenvia o mesmo datagrama de cada publicacao q nao foi confirmada em retry_interval(1 segundo)
+            # Retirar a publicacao do episodio de recuperacao
+            self.recovery_pending.discard(ack.seq)
+
+            # Guardar o ACK, mesmo que tenha chegado fora de ordem
+            self.acked.add(ack.seq)
+
+            # Avancar a janela enquanto as primeiras posicoes
+            # estiverem confirmadas
+            while self.send_base in self.acked:
+                self.acked.remove(self.send_base)
+                self.send_base = eventcast.next_seq(self.send_base)
+
+            # Atualizar a janela de congestao quando chega um ACK novo
+            if self.cwnd < self.ssthresh:
+
+                # Slow Start: aumentar 1 por ACK
+                self.cwnd += 1.0
+
+            else:
+
+                # Congestion Avoidance: crescimento mais lento
+                self.cwnd += 1.0 / self.cwnd
+
+            # Respeitar o tamanho maximo da janela
+            self.cwnd = min(self.cwnd, self.max_window)
+
+        #reenvia o mesmo datagrama de cada publicacao q nao foi confirmada em retry_interval(1 segundo)
     def retransmit_pending(self):
 
         # Obter o instante atual
         now = time.monotonic()
+
+        # Indicar se ocorreu algum timeout nesta verificacao
+        timeout_occurred = False
 
         # Percorrer as publicacoes pendentes de ACK
         for seq, (data, sent_at) in list(self.pending.items()):
 
             # Verificar se terminou o tempo de espera pelo ACK
             if now - sent_at >= self.retry_interval:
+
+                # Assinalar que ocorreu um timeout
+                timeout_occurred = True
 
                 # Retransmitir exatamente o mesmo datagrama
                 self.udp_socket.sendto(
@@ -237,9 +304,19 @@ class Publisher:
                 # Atualizar o instante da ultima transmissao
                 self.pending[seq] = (data, now)
 
+        # Se ocorreu um timeout e nao estamos em recuperacao
+        if timeout_occurred and not self.recovery_pending:
+        
+            # Guardar as publicacoes que pertencem a este episodio
+            self.recovery_pending = set(self.pending)
 
-    #substitui os time.sleep. Em vez de dormir, fica a verificar ACK e a retransmitir, de 50 a 50 ms
-    def wait_with_reliability(self, seconds, stop_when_confirmed=False):
+            # Reduzir o limiar para metade da janela atual
+            self.ssthresh = max(2.0, self.cwnd / 2.0)
+
+            # Reiniciar o Slow Start
+            self.cwnd = 1.0
+
+    def wait_with_reliability(self, seconds, stop_when_confirmed=False, log_file=None):
 
         # Calcular o instante em que termina a espera
         end_time = time.monotonic() + seconds
@@ -252,21 +329,77 @@ class Publisher:
             # Retransmitir publicacoes ainda nao confirmadas
             self.retransmit_pending()
 
+            # Enviar publicacoes da fila se existir espaco na janela
+            if log_file is not None:
+                self.send_queued(log_file)
+
             # Durante o drain, terminar se tudo estiver confirmado
-            if stop_when_confirmed and not self.pending:
+            # e nao existirem publicacoes por enviar
+            if stop_when_confirmed and not self.pending and not self.queued:
                 break
 
             # Esperar um pouco sem bloquear durante muito tempo
             remaining = end_time - time.monotonic()
 
             if remaining > 0:
-                time.sleep(min(0.05, remaining))#50 ms
+
+                # Intervalo maximo entre verificacoes
+                sleep_time = min(0.05, remaining)
+
+                # Acordar mais cedo se houver uma publicacao pronta a enviar
+                if (
+                    log_file is not None
+                    and self.queued
+                    and self.window_has_space()
+                ):
+                    until_next_send = self.next_send_at - time.monotonic()
+
+                    sleep_time = min(
+                        sleep_time,
+                        max(0.001, until_next_send)
+                    )
+
+                time.sleep(sleep_time)
 
         # Processar ACKs que chegaram no final da espera
         self.receive_acks()
 
+        # Verificar novamente se podemos enviar publicacoes
+        if log_file is not None:
+            self.send_queued(log_file)
 
-    # Coordena o funcionamento do publisher
+    def window_has_space(self):
+
+        # Calcular quantas posicoes da janela estao ocupadas
+        # Inclui publicacoes confirmadas fora de ordem
+        occupied = (
+            self.seq - self.send_base + 1
+        ) % eventcast.MAX_UINT32
+
+        # Verificar se existe espaco na janela de congestao
+        return occupied < max(1, int(self.cwnd))
+
+    def send_queued(self, log_file):
+
+        # Enviar publicacoes enquanto existir espaco na janela
+        while self.queued and self.window_has_space():
+
+            # Verificar se ja podemos enviar outra publicacao
+            now = time.monotonic()
+
+            if now < self.next_send_at:
+                break
+
+            # Retirar a publicacao mais antiga da fila
+            topic, qos, payload, interval = self.queued.popleft()
+
+            # Enviar a publicacao e guardar em pending
+            self.publish(topic, qos, payload, log_file)
+
+            # Definir o instante do proximo envio permitido
+            self.next_send_at = time.monotonic() + interval
+
+        # Coordena o funcionamento do publisher
     def run(self):
         try:
             # Estabelecer sessão TCP com o Broker
@@ -288,27 +421,81 @@ class Publisher:
                     # Intervalo entre publicações
                     interval = 1.0 / rate
 
-                    # Enviar count publicações
+                    # Gerar count publicações
                     for i in range(count):
 
                         # Gerar conteúdo sintético
                         payload = f"reading={i}".encode("utf-8")
 
-                        # Publicar e registar no log
-                        self.publish(topic, qos, payload, log_file)
+                        
+                        # Guardar tambem o intervalo de envio deste fluxo
+                        self.queued.append((topic, qos, payload, interval))
+                        # Enviar publicacoes se existir espaco na janela
+                        self.send_queued(log_file)
 
                         # Verificar ACKs e retransmitir enquanto aguardamos
                         # pela proxima publicacao
                         if i < count - 1:
-                            self.wait_with_reliability(interval)
+                            self.wait_with_reliability(
+                                interval,
+                                log_file=log_file
+                            )
 
-                # Apos a ultima publicacao, aguardar ate drain segundos
-                # para confirmar ou retransmitir publicacoes pendentes
-                self.wait_with_reliability(
-                    self.drain,
-                    stop_when_confirmed=True
-                )
+                # Tentar enviar todas as publicacoes que ficaram na fila
+                # sem ficar bloqueado indefinidamente
 
+                # Tempo maximo de inatividade sem conseguir enviar
+                max_idle = max(10.0, 3 * self.retry_interval)
+
+                # Guardar o ultimo progresso no envio
+                last_progress = time.monotonic()
+                last_sent_id = self.message_id
+
+                while self.queued:
+
+                    # Continuar a processar ACKs, retransmissoes
+                    # e publicacoes que aguardam envio
+                    self.wait_with_reliability(
+                        0.05,
+                        log_file=log_file
+                    )
+
+                    # Verificar se foi enviada uma nova publicacao
+                    if self.message_id != last_sent_id:
+
+                        # Atualizar o progresso
+                        last_sent_id = self.message_id
+                        last_progress = time.monotonic()
+
+                    # Verificar se ficamos demasiado tempo sem enviar
+                    elif time.monotonic() - max(
+                        last_progress,
+                        self.next_send_at
+                    ) >= max_idle:
+
+                        raise TimeoutError(
+                            "Publisher sem progresso no envio da fila"
+                        )
+
+                # Apos a ultima publicacao enviada, respeitar o prazo do drain
+                if self.last_publish_at is not None:
+                
+                    # Calcular o instante limite das retransmissoes
+                    drain_deadline = self.last_publish_at + self.drain
+
+                    # Calcular quanto tempo ainda resta
+                    remaining = max(
+                        0.0,
+                        drain_deadline - time.monotonic()
+                    )
+
+                    # Continuar a receber ACKs e retransmitir ate ao prazo
+                    self.wait_with_reliability(
+                        remaining,
+                        stop_when_confirmed=True,
+                        log_file=log_file
+                    )
+                
         finally:
             # Fechar os sockets ao terminar
             if self.tcp_socket is not None:
