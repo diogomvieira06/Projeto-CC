@@ -6,10 +6,12 @@
 # Esperar start_after desde a sessão; registar cada publicação original
 # e manter retransmissões até confirmar tudo ou esgotar drain.
 
+import select
 import socket
 import time
 
 from common.delivery_log import write_log
+from  common.reliability import SendWindow
 from protocols import subcontrol, eventcast
 
 
@@ -46,18 +48,17 @@ class Publisher:
         # Porta UDP do Broker
         self.broker_data_port = None
 
-        # Número de sequência das transmissões
-        self.seq = 0
 
         # Identificador das publicações
         self.message_id = 0
+        
+        #janela deslizante para o broker: atribui numeros de sequencia
+        #guarda as publicacoes por confirmar e decide o q envirar e retransmitir
+        self.window = SendWindow()
+        
+        #instante do primeiro envio da ultima publicacao (o drain conta a partir daqui)
+        self.last_publish_at = None
 
-        # Publicacoes enviadas que ainda aguardam ACK do Broker
-        # seq -> (datagram, sent_at)
-        self.pending = {}
-
-        # Tempo de espera por ACK antes de retransmitir
-        self.retry_interval = 1.0
         
 
     def connect(self):
@@ -142,46 +143,45 @@ class Publisher:
                 break
 
 
-    def publish(self, topic, qos, payload, log_file):
-
-        # Identificador único da publicação neste processo
+    #gera uma publicacao e meta-a na fila da janela
+    #o seq é atribuido qnd for enviada
+    def generate(self, topic, qos, payload):
         self.message_id += 1
-
-        # Número de sequência da transmissão
-        self.seq = eventcast.next_seq(self.seq)
-
-        # Construir a publicação
+        
         message = eventcast.Publish(
             session_id=self.session_id,
-            seq=self.seq,
+            seq=0,
             message_id=self.message_id,
-            qos=qos,
-            topic=topic,
-            payload=payload
+            qos = qos,
+            topic = topic,
+            payload = payload
         )
+        
+        self.window.enqueue(message)
+    
+    #envia as publicacoes da fila q cabem na janela e regista cada uma no log
+    def send_ready(self, log_file):
+        now = time.monotonic()
+        
+        for message, datagram in self.window.ready_to_send(now):
+            
+            #enviar UDP para o broker
+            self.udp_socket.sendto(
+                datagram,
+                (self.broker_host, self.broker_data_port)
+            )
+                
+            #a publicacao é publicada no primeiro envio: é ai q se regista
+            self.last_publish_at = now
+            write_log(
+                log_file,
+                self.publisher_id,
+                message.topic,
+                eventcast.format_message_id(message.message_id)
+            )
+        
+    
 
-        # Converter a publicação em bytes
-        data = eventcast.encode_publish(message)
-
-        # Guardar a publicacao enquanto aguardamos o ACK
-        self.pending[message.seq] = (
-            data,
-            time.monotonic()
-        )
-
-        #  Enviar por UDP para o Broker
-        self.udp_socket.sendto(
-            data,
-            (self.broker_host, self.broker_data_port)
-        )
-
-        # Registar a publicação original
-        write_log(
-            log_file,
-            self.publisher_id,
-            message.topic,
-            eventcast.format_message_id(message.message_id)
-        )
 
 
     #le os acks que chegaram e retira de pending as publicacoes confirmadas
@@ -214,32 +214,21 @@ class Publisher:
                 continue
 
             # Remover a publicacao confirmada
-            self.pending.pop(ack.seq, None)
+            self.window.on_ack(ack.seq, time.monotonic())
 
-    #reenvia o mesmo datagrama de cada publicacao q nao foi confirmada em retry_interval(1 segundo)
+    #reenvia o q a janela mandar: perdas detetadas por fast retransmit e timeouts
     def retransmit_pending(self):
-
-        # Obter o instante atual
-        now = time.monotonic()
-
-        # Percorrer as publicacoes pendentes de ACK
-        for seq, (data, sent_at) in list(self.pending.items()):
-
-            # Verificar se terminou o tempo de espera pelo ACK
-            if now - sent_at >= self.retry_interval:
-
-                # Retransmitir exatamente o mesmo datagrama
-                self.udp_socket.sendto(
-                    data,
-                    (self.broker_host, self.broker_data_port)
-                )
-
-                # Atualizar o instante da ultima transmissao
-                self.pending[seq] = (data, now)
+        
+        for datagram in self.window.due_retransmissions(time.monotonic()):
+            #retransmitir exatamente o mesmo datagrama
+            self.udp_socket.sendto(
+                datagram,
+                (self.broker_host, self.broker_data_port)
+            )
 
 
-    #substitui os time.sleep. Em vez de dormir, fica a verificar ACK e a retransmitir, de 50 a 50 ms
-    def wait_with_reliability(self, seconds, stop_when_confirmed=False):
+    #substitui os time.sleep: enquanto espera, trata ACKs, envios e retransmissoes
+    def wait_with_reliability(self, seconds, stop_when_confirmed=False, log_file=None):
 
         # Calcular o instante em que termina a espera
         end_time = time.monotonic() + seconds
@@ -249,23 +238,31 @@ class Publisher:
             # Verificar se chegaram ACKs do Broker
             self.receive_acks()
 
-            # Retransmitir publicacoes ainda nao confirmadas
+            # Enviar o que couber na janela (a janela pode ter crescido com os ACKs)
+            if log_file is not None:
+                self.send_ready(log_file)
+
+            # Retransmitir o que a janela mandar
             self.retransmit_pending()
 
-            # Durante o drain, terminar se tudo estiver confirmado
-            if stop_when_confirmed and not self.pending:
+            # Durante o drain, terminar se tudo estiver enviado e confirmado
+            if stop_when_confirmed and self.window.is_idle():
                 break
 
-            # Esperar um pouco sem bloquear durante muito tempo
-            remaining = end_time - time.monotonic()
-
-            if remaining > 0:
-                time.sleep(min(0.05, remaining))#50 ms
+            # Esperar ate chegar um ACK, ate ao proximo temporizador ou ate ao fim
+            # da espera (no maximo 50 ms). O select acorda logo quando chega um ACK,
+            # o que tambem torna a medicao do RTT mais exata
+            now = time.monotonic()
+            timeout = min(0.05, end_time - now)
+            deadline = self.window.next_deadline()
+            if deadline is not None:
+                timeout = min(timeout, deadline - now)
+            select.select([self.udp_socket], [], [], max(0.0, timeout))
 
         # Processar ACKs que chegaram no final da espera
         self.receive_acks()
 
-
+    
     # Coordena o funcionamento do publisher
     def run(self):
         try:
@@ -294,20 +291,27 @@ class Publisher:
                         # Gerar conteúdo sintético
                         payload = f"reading={i}".encode("utf-8")
 
-                        # Publicar e registar no log
-                        self.publish(topic, qos, payload, log_file)
+                        # Gerar a publicacao e enviar o que couber na janela
+                        self.generate(topic, qos, payload)
+                        self.send_ready(log_file)
 
-                        # Verificar ACKs e retransmitir enquanto aguardamos
+                        # Verificar ACKs, enviar e retransmitir enquanto aguardamos
                         # pela proxima publicacao
                         if i < count - 1:
-                            self.wait_with_reliability(interval)
+                            self.wait_with_reliability(interval, log_file=log_file)
 
-                # Apos a ultima publicacao, aguardar ate drain segundos
-                # para confirmar ou retransmitir publicacoes pendentes
-                self.wait_with_reliability(
-                    self.drain,
-                    stop_when_confirmed=True
-                )
+                # Drain: continuar a enviar o que ficou na fila e a retransmitir ate
+                # estar tudo confirmado, ou ate passarem drain segundos depois do
+                # envio da ultima publicacao (o prazo avanca enquanto a fila esvazia)
+                while not self.window.is_idle() and self.last_publish_at is not None:
+                    remaining = self.last_publish_at + self.drain - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    self.wait_with_reliability(
+                        remaining,
+                        stop_when_confirmed=True,
+                        log_file=log_file
+                    )
 
         finally:
             # Fechar os sockets ao terminar

@@ -6,6 +6,7 @@ import socket
 import time
 
 from broker.subscriptions import SubscriptionTable
+from common.reliability import SendWindow
 from protocols import eventcast, subcontrol
 
 
@@ -20,7 +21,9 @@ class Client:
         self.role = None #ROLE_PUBLISHER ou ROLE_SUBSCRIBER
         self.client_id = None
         self.data_adress = None # (ip, porta UDP)
-        self.seq = 0 # nr de sequencia das entregas a este cliente
+        #janela deslizante das entrefas a este cliente (so usada nos subscritores):
+        #cada subscritor tem a sua, por isso um que deixe de confirmar so enche a sua
+        self.window = SendWindow()
         # Instante desde o qual existem entregas sem confirmacao
         self.unconfirmed_since = None
 
@@ -45,12 +48,7 @@ class Broker:
         self.next_session_id = 1
         self.subscriptions = SubscriptionTable()
 
-        # Transmissoes pendentes de confirmacao
-        self.pending = {}
-
-        # Tempo de espera por um ACK antes de retransmitir !!!! importante, pois nao sabemos quanto tempo demora a transmissao
-        self.retry_interval = 1.0
-
+    
     def start(self):
         # Socket TCP para o protocolo SubControl
         self.tcp_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -79,17 +77,20 @@ class Broker:
                 # Tempo maximo de espera ate terminar o Broker
                 timeout = max(0, remaining)
 
-                # Se existirem transmissoes pendentes, acordar
-                # quando chegar o proximo timeout de retransmissao
-                if self.pending:
-                    next_retry = min(
-                        sent_at + self.retry_interval
-                        for datagram, address, sent_at in self.pending.values()
-                    )
+                # Acordar quando expirar o proximo temporizador de alguma janela
+                #pergunta-se a cada janela quando expira o seu próximo temporizador (next_deadline), e fica-se com o mais próximo. 
+                #As janelas sem nada pendente devolvem None, e são ignoradas.
+                deadlines = [
+                    client.window.next_deadline()
+                    for client in self.sessions.values()
+                    if client.role == subcontrol.ROLE_SUBSCRIBER
+                ]
+                deadlines = [d for d in deadlines if d is not None]
 
+                if deadlines:
                     timeout = min(
                         timeout,
-                        max(0, next_retry - time.monotonic())
+                        max(0, min(deadlines) - time.monotonic())
                     )
 
                 # Verificar quando termina o prazo de evict_after
@@ -230,13 +231,10 @@ class Broker:
             self.sessions.pop(client.session_id, None)
             self.subscriptions.remove_all(client.session_id)
 
-            # Eliminar transmissoes pendentes deste cliente
-            for key in list(self.pending):
-                if key[0] == client.session_id:
-                    self.pending.pop(key, None)
-
-            client.session_id = None
-
+        # As entregas pendentes deste cliente estao na sua janela: deixam de
+        # ser enviadas ou retransmitidas porque o cliente sai de sessions
+        client.session_id= None
+        
         try:
             self.selector.unregister(client.sock)
         except (KeyError, ValueError):
@@ -278,32 +276,30 @@ class Broker:
             if client.data_adress != _adress:
                 return
 
-            # Identificar a transmissao confirmada
-            key = (ack.session_id, ack.seq)
+            # Entregar o ACK a janela deste subscritor
+            now = time.monotonic()
+            
+            #devolve true se confirmou uma entrega pendente
+            confirmed = client.window.on_ack(ack.seq, now)
 
-            # Remover a transmissao da lista de pendentes
-            confirmed = self.pending.pop(key, None)
-
-            # Atualizar o temporizador apenas se o ACK confirmou
+            # Atualizar o temporizador da expulsao apenas se o ACK confirmou
             # uma transmissao que ainda estava pendente
-            if confirmed is not None:
+            if confirmed:
 
-                # Verificar se ainda existem transmissoes pendentes
-                has_pending = any(
-                    session_id == client.session_id
-                    for session_id, seq in self.pending
-                )
-
-                if has_pending:
+                if client.window.has_pending():
                     # O Subscriber confirmou uma entrega, logo continua ativo
-                    client.unconfirmed_since = time.monotonic()
+                    client.unconfirmed_since = now
                 else:
                     # Todas as transmissoes deste Subscriber foram confirmadas
                     client.unconfirmed_since = None
 
+                # A janela pode ter crescido: enviar o que estava na fila
+                self.send_ready(client)
+
             # O ACK ja foi tratado
             return
-
+        
+        
         # Codigo que ja existia para receber publicacoes
         try:
             publication = eventcast.decode_publish(data)
@@ -338,62 +334,51 @@ class Broker:
         for session_id, qos in interested.items():
             self.deliver(self.sessions[session_id], publication, qos)
 
-
-    #guarda  copia em pending antes de a enviar
+    #cria a cópia como antes, mas com seq=0: é a janela deste subscritor que lhe dá o seu seq. 
+    # Mete-a na fila da janela, e tenta enviar
     def deliver(self, subscriber, publication, qos):
-        """Envia uma copia da publicacao a um subscritor."""
-
-        subscriber.seq = eventcast.next_seq(subscriber.seq)
+        """Entrega uma copia da publicacao a um subscritor, atraves da sua janela."""
 
         copy = eventcast.Publish(
-            session_id=subscriber.session_id,     # sessao a que esta entrega pertence
-            seq=subscriber.seq,                   # seq proprio do broker para este subscritor
-            message_id=publication.message_id,    # identificador de ponta a ponta: nunca muda
-            qos=qos,                              # garantia desta entrega
+            session_id=subscriber.session_id,# sessao a que esta entrega pertence
+            seq=0,# a janela do subscritor atribui o seq no envio
+            message_id=publication.message_id,# identificador de ponta a ponta: nunca muda
+            qos=qos,# garantia desta entrega
             topic=publication.topic,
             payload=publication.payload,
         )
 
-        # Converter a publicacao em bytes
-        datagram = eventcast.encode_publish(copy)
+        subscriber.window.enqueue(copy)
+        self.send_ready(subscriber)
 
-        # Identificar a transmissao
-        key = (subscriber.session_id, copy.seq)
+    #envia ao subscritor as entregas da fila que cabem na sua janela
+    def send_ready(self, subscriber):
 
-        # Guardar o instante em que enviamos a publicacao
         now = time.monotonic()
 
-        # Iniciar o temporizador se ainda nao existir
-        if subscriber.unconfirmed_since is None:
-            subscriber.unconfirmed_since = now
+        for _copy, datagram in subscriber.window.ready_to_send(now):
 
-        # Guardar a transmissao enquanto aguardamos o ACK
-        self.pending[key] = (
-            datagram,
-            subscriber.data_adress,
-            now
-        )
+            # Iniciar o temporizador da expulsao se ainda nao existir
+            if subscriber.unconfirmed_since is None:
+                subscriber.unconfirmed_since = now
 
-        # Enviar a publicacao ao Subscriber
-        self.udp_socket.sendto(datagram, subscriber.data_adress)
+            # Enviar a publicacao ao Subscriber
+            self.udp_socket.sendto(datagram, subscriber.data_adress)
 
-    #reenvia as entregas nao confirmadas ha mais de 1 segundo
+    #percorre os subscritores e pede a cada janela o que tem de ser retransmitido.
     def retransmit_pending(self):
         # Obter o instante atual
         now = time.monotonic()
 
-        # Percorrer as transmissoes pendentes de ACK
-        for key, (datagram, address, sent_at) in list(self.pending.items()):
+        for client in list(self.sessions.values()):
 
-            # Verificar se o tempo de espera terminou
-            if now - sent_at >= self.retry_interval:
+            if client.role != subcontrol.ROLE_SUBSCRIBER:
+                continue
 
-                # Retransmitir o mesmo datagrama
-                self.udp_socket.sendto(datagram, address)
+            for datagram in client.window.due_retransmissions(now):
+                self.udp_socket.sendto(datagram, client.data_adress)
 
-                # Atualizar o instante da ultima transmissao
-                self.pending[key] = (datagram, address, now)
-
+    
     def evict_inactive(self):
         # Obter o instante atual
         now = time.monotonic()
