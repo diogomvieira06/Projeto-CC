@@ -2,14 +2,17 @@
 
 Para cada teste: objetivo, configuração, carga, condições de rede, **passo a passo com o terminal e o comando de cada passo**, resultado esperado e resultado obtido. As configurações estão em `configs/` e os resultados verificam-se com `tools/check_logs.py`, que compara o registo do publicador (a referência) com o do subscritor.
 
+**Mecanismo de fiabilidade (desde 29/11):** selective repeat com uma janela de congestão ao estilo do TCP Reno (`src/common/reliability.py`), nos dois percursos: no publicador, para o broker, e no broker, uma janela por subscritor. Slow start até `ssthresh` (8), depois congestion avoidance; perdas detetadas por fast retransmit (ACK de publicações posteriores; janela a metade) ou por timeout (janela a 1). O timeout é calculado a partir do RTT medido (Jacobson/Karels), entre 0,2 s e 1 s. Os testes F2-1 a F2-5 foram repetidos com este mecanismo a 29/11.
+
 | Teste | O que prova | Resultado | Onde |
 |---|---|---|---|
-| T0 | Formatos binários, delimitação TCP, configuração e registos | 36 testes OK | VM, 17/11 |
+| T0 | Formatos binários, delimitação TCP, configuração, registos e janela deslizante | 52 testes OK | VM, 29/11 |
 | F1 | Uma publicação vai do publicador ao broker e chega ao subscritor | 20/20, OK | CORE, 11/11 e 17/11 |
-| F2-1 | Os clientes esperam pelo broker; desistem ao fim do prazo | 200/200, OK | CORE, 17/11 |
-| F2-2 | G1 recupera perdas de 20% na L1 | 200/200, 74 repetidas (G1), OK | CORE, 15/11 |
-| F2-3 | Pausa abaixo de `evict_after`: o subscritor recupera tudo | Em falta 0, OK | CORE, 17/11 |
-| F2-4 | Pausa acima de `evict_after`: o subscritor é expulso | Expulso 3,05 s após a pausa (`evict_after = 3`) | Local; CORE por fazer |
+| F2-1 | Os clientes esperam pelo broker; desistem ao fim do prazo | 200/200, OK | CORE, 17/11 e 29/11 |
+| F2-2 | G1 recupera perdas de 20% na L1 | 200/200, sem faltas, repetidas em G1, OK | CORE, 15/11 e 29/11 |
+| F2-3 | Pausa abaixo de `evict_after`: o subscritor recupera tudo | Em falta 0, OK | CORE, 17/11 e 29/11 |
+| F2-4 | Pausa acima de `evict_after`: o subscritor é expulso | Expulso; sem entregas depois da pausa | CORE, 29/11 |
+| F2-5 | A janela deslizante: slow start visto na captura | 1 → 2 → 4 → 8 datagramas por RTT; 200/200, OK | CORE, 29/11 |
 
 ---
 
@@ -65,7 +68,7 @@ A pasta `/tmp/tp2` é apagada quando a VM reinicia. Nos testes oficiais já exis
 
 **Objetivo:** verificar os formatos binários, a delimitação TCP, a configuração e os registos, sem rede nem CORE.
 
-| Terminal | O que se faz lá (pela ordem dos passos) |
+| Terminal | Comandos (pela ordem) |
 |---|---|
 | **VM** | `cd ~/Projeto-CC` → `python3 -m unittest discover -s tests -v` |
 
@@ -81,10 +84,11 @@ python3 -m unittest discover -s tests -v
 | `tests/test_protocols.py` | 24 | Bytes exatos de cada cabeçalho (SubControl, `PUBLISH`, `ACK`); mensagens TCP recebidas um byte de cada vez e várias num só `recv`; datagramas truncados em qualquer ponto; volta do `seq`; distinção `PUBLISH`/`ACK` pelo tipo; envio real por sockets TCP e UDP |
 | `tests/test_config.py` | 9 | Ficheiros da fase 1 e da figura 4 do enunciado; ordem das chaves repetidas; 19 ficheiros errados que têm de ser rejeitados |
 | `tests/test_delivery_log.py` | 3 | Formato `<timestamp_ms> <id> <topico> <message_id>`, relógio Unix em ms e flush por linha |
+| `tests/test_reliability.py` | 16 | A janela deslizante (`SendWindow`), com o relógio passado à mão: slow start (1, 2, 4, 8), congestion avoidance, tamanho máximo, ACK fora de ordem e repetidos, timeout (janela a 1), fast retransmit (janela a metade), um corte por episódio, RTT e algoritmo de Karn, volta do `seq`, e uma simulação de 200 publicações com 20% de perdas nos dados e nos ACK |
 
-**Esperado:** `Ran 36 tests` e `OK`.
+**Esperado:** `Ran 52 tests` e `OK`.
 
-**Obtido (VM, 17/11):** 36 testes, todos OK.
+**Obtido (VM, 29/11):** 52 testes, todos OK.
 
 ---
 
@@ -98,7 +102,7 @@ python3 -m unittest discover -s tests -v
 | **Rede** | Sem perdas (L1 com Loss = 0) |
 | **Duração** | Publicador ~6 s; subscritor 45 s; broker 60 s |
 
-| Terminal | O que se faz lá (pela ordem dos passos) |
+| Terminal | Comandos (pela ordem) |
 |---|---|
 | **pub1** | apagar o registo → arrancar o publicador (passo 5) → verificar (passo 6) |
 | **sub1 (A)** | apagar o registo → arrancar o subscritor (passo 4) |
@@ -192,7 +196,7 @@ Na captura (execução de 11/11):
 
 O publicador tenta ligar de 0,5 em 0,5 s durante, no máximo, `start_after + drain` segundos (2 + 10 = 12 s com `configs/fase2/`); o subscritor, durante a sua `duration`. Se o broker não aparecer nesse prazo, o processo termina com `ConnectionRefusedError`, para nunca ficar à espera para sempre (o enunciado exige que todos os processos terminem sozinhos).
 
-| Terminal | O que se faz lá (pela ordem dos passos) |
+| Terminal | Comandos (pela ordem) |
 |---|---|
 | **pub1** | apagar o registo → escrever o comando → Enter **1.º** → verificar |
 | **sub1 (A)** | apagar o registo → escrever o comando → Enter **2.º** |
@@ -247,7 +251,7 @@ sub1.log: 200 linhas, em falta 0, repetidas 0 em G1 (aceitavel) e 0 em G2, nao p
 RESULTADO: OK
 ```
 
-**Obtido (CORE, 17/11):** o resultado esperado.
+**Obtido (CORE, 17/11; e 29/11, com a janela deslizante):** o resultado esperado.
 
 **Comportamento verificado (CORE, 17/11):** numa primeira tentativa, com o broker arrancado mais de 12 s depois do publicador, o publicador desistiu com `ConnectionRefusedError`, como previsto.
 
@@ -263,7 +267,7 @@ RESULTADO: OK
 | **Rede** | **Loss = 20% na ligação L1**; afeta `PUBLISH` e `ACK` nos dois saltos |
 | **Ordem** | broker1 → sub1 (A) → pub1 |
 
-| Terminal | O que se faz lá (pela ordem dos passos) |
+| Terminal | Comandos (pela ordem) |
 |---|---|
 | **CORE** | Loss = 20 na L1 (passo 1) → Loss = 0 no fim (passo 10) |
 | **pub1** | apagar o registo → arrancar o publicador (passo 6) → verificar (passo 7) |
@@ -330,7 +334,9 @@ Para ver uma retransmissão no Wireshark (`wireshark /home/core/captura-fase2.pc
 
 **Esperado:** `em falta 0`; várias publicações repetidas em G1 (o número varia de execução para execução, porque as perdas são aleatórias); `RESULTADO: OK`.
 
-**Obtido (CORE, 15/11):**
+**Obtido (CORE, 29/11, com a janela deslizante):** `em falta 0`, `RESULTADO: OK`, com publicações repetidas em G1. Antes da versão de 29/11, uma versão intermédia do publicador (janela sem fast retransmit, com timeout fixo de 1 s) só publicava 73 das 200 neste teste: cada perda punha a janela a 1 durante 1 s.
+
+**Obtido (CORE, 15/11, sem janela):**
 
 ```text
 pub1.log: 200 publicacoes
@@ -354,7 +360,7 @@ Captura: 1182 pacotes, 0 perdidos pelo `tcpdump`. Sem perdas, cada publicação 
 | **Rede** | Sem perdas (L1 com Loss = 0) |
 | **Ordem** | broker1 → sub1 (A) → pub1 → pausa de 3 s no sub1 (B), enquanto o publicador publica (~20 s) |
 
-| Terminal | O que se faz lá (pela ordem dos passos) |
+| Terminal | Comandos (pela ordem) |
 |---|---|
 | **CORE** | abrir o sub1 (B) (passo 1) |
 | **sub1 (B)** | escrever o comando da pausa (passo 2) → Enter logo depois do publicador (passo 8) |
@@ -411,7 +417,7 @@ python3 tools/check_logs.py --pub /tmp/tp2/pub1.log configs/fase2/pub1.conf --su
 
 **Esperado:** `em falta 0` e `RESULTADO: OK`. Podem surgir repetições em G1, das retransmissões feitas durante a pausa.
 
-**Obtido (CORE, 17/11):** `em falta 0`, `RESULTADO: OK`.
+**Obtido (CORE, 17/11; e 29/11, com a janela deslizante):** `em falta 0`, `RESULTADO: OK`.
 
 **Obtido (local, 127.0.0.1, 15/11, `evict_after = 3`, pausa de 1,5 s, 100 publicações):** 100 de 100 entregues, 5 repetidas em G1, `RESULTADO: OK`.
 
@@ -427,7 +433,7 @@ python3 tools/check_logs.py --pub /tmp/tp2/pub1.log configs/fase2/pub1.conf --su
 | **Rede** | Sem perdas (L1 com Loss = 0) |
 | **Ordem** | broker1 → sub1 (A) → pub1 → pausa de 10 s no sub1 (B), enquanto o publicador publica (~20 s) |
 
-| Terminal | O que se faz lá (pela ordem dos passos) |
+| Terminal | Comandos (pela ordem) |
 |---|---|
 | **CORE** | abrir o sub1 (B) (passo 1) |
 | **sub1 (B)** | escrever o comando da pausa (passo 2) → Enter logo depois do publicador (passo 8) |
@@ -490,7 +496,103 @@ python3 tools/check_logs.py --pub /tmp/tp2/pub1.log configs/fase2/pub1.conf --su
 
 **Obtido (local, 127.0.0.1, 15/11, `evict_after = 3`, pausa de 6 s, 100 publicações):** o sub1 registou as publicações 1 a 20 (anteriores à pausa) e nenhuma depois. Tempo até à expulsão, medido pelo fecho do socket no broker: **3,05 s** depois do `SIGSTOP` (critério: nem antes nem muito depois de `evict_after`).
 
-**CORE:** por fazer.
+**Obtido (CORE, 29/11, com a janela deslizante):** o resultado esperado: o sub1 terminou pouco depois do `retomado`, e o seu registo acaba em publicações anteriores à pausa.
+
+**Obtido (local, 127.0.0.1, 29/11, com a janela deslizante, `evict_after = 5`, pausa de 9 s, dois subscritores):** o sub1 foi expulso **5,09 s** depois do `SIGSTOP` e ficou com as 30 publicações anteriores; o **sub2 recebeu as 200 sem atraso** (cada subscritor tem a sua janela).
+
+---
+
+## F2-5 — Janela deslizante: o slow start visto na captura
+
+| | |
+|---|---|
+| **Objetivo** | Mostrar a janela deslizante a funcionar: quantos datagramas seguem antes de o outro lado responder |
+| **Configuração** | `configs/fase2/broker1.conf`, `configs/fase2/sub1.conf` e **`configs/fase2/pub1-janela.conf`** |
+| **Carga** | 1 fluxo, 200 publicações a **100/s**, `qos=1` |
+| **Rede** | **Delay = 50 ms na L1** (RTT ≈ 100 ms entre pub1 e broker1); sem perdas |
+| **Ordem** | broker1 → sub1 (A) → pub1 |
+
+Nos testes F2-1 a F2-4, o publicador gera uma publicação a cada 100 ms e o RTT no CORE é inferior a 1 ms: cada publicação é confirmada antes de sair a seguinte e nunca há mais do que uma em voo. Para a janela ter efeito, têm de caber várias publicações num RTT: aqui, ~10 (100/s × 100 ms).
+
+| Terminal | Comandos (pela ordem) |
+|---|---|
+| **CORE** | Delay = 50 ms na L1 (passo 1) → Delay = 0 no fim (passo 11) |
+| **pub1** | apagar o registo (passo 2) → arrancar o publicador (passo 6) → verificar (passo 8) |
+| **sub1 (A)** | apagar o registo (passo 3) → arrancar o subscritor (passo 5) |
+| **broker1** | iniciar a captura e arrancar o broker (passo 4) → parar a captura (passo 9) |
+| **VM** | ver os envios e os ACK (passo 10) |
+
+**1. [CORE]** Duplo clique na ligação **L1** (r1–r2) → **Delay (us) = 50000** → aplicar. Loss continua a 0.
+
+**2. [pub1]** Apagar o registo anterior:
+
+```bash
+rm -f /tmp/tp2/pub1.log
+```
+
+**3. [sub1 (A)]** Apagar o registo anterior:
+
+```bash
+rm -f /tmp/tp2/sub1.log
+```
+
+**4. [broker1]** Iniciar a captura (carregar em Enter para voltar ao prompt) e arrancar o broker:
+
+```bash
+tcpdump -i eth0 -w /home/core/captura-janela.pcap port 7310 or port 7311 &
+/home/core/Projeto-CC/run.sh broker --id broker1 --config /home/core/Projeto-CC/configs/fase2/broker1.conf
+```
+
+**5. [sub1 (A)]** Arrancar o subscritor:
+
+```bash
+/home/core/Projeto-CC/run.sh subscriber --id sub1 --config /home/core/Projeto-CC/configs/fase2/sub1.conf
+```
+
+**6. [pub1]** Arrancar o publicador, com a configuração **`pub1-janela.conf`**:
+
+```bash
+/home/core/Projeto-CC/run.sh publisher --id pub1 --config /home/core/Projeto-CC/configs/fase2/pub1-janela.conf
+```
+
+**7. [—]** Esperar que o subscritor termine (60 s).
+
+**8. [pub1]** Verificar:
+
+```bash
+cd /home/core/Projeto-CC
+python3 tools/check_logs.py --pub /tmp/tp2/pub1.log configs/fase2/pub1-janela.conf --sub /tmp/tp2/sub1.log configs/fase2/sub1.conf
+```
+
+**9. [broker1]** Quando o broker terminar (90 s), parar a captura:
+
+```bash
+kill %1
+```
+
+**10. [VM]** Listar os primeiros datagramas entre o pub1 e o broker1 (tempo, origem, destino, tamanho UDP):
+
+```bash
+tshark -r /home/core/captura-janela.pcap -Y "udp" -T fields -e frame.time_relative -e ip.src -e ip.dst -e udp.length | grep 10.0.1.10 | head -40
+```
+
+Os `PUBLISH` têm `udp.length` 61 ou 62 (8 de UDP + 18 de cabeçalho + 26 de tópico + 9 ou 10 de conteúdo: `reading=9` / `reading=10`); os `ACK` têm 18 (8 + 10).
+
+**11. [CORE]** Duplo clique na **L1** → **Delay (us) = 0** → aplicar.
+
+**Esperado:** grupos de `PUBLISH` cada vez maiores, separados de ~100 ms (o RTT): 1, 2, 4, 8 (slow start, a janela duplica a cada RTT); a partir de `ssthresh` = 8, +1 por RTT (congestion avoidance). `RESULTADO: OK` com 200 publicações.
+
+**Obtido (CORE, 29/11):** `RESULTADO: OK`, 200/200. Primeiros grupos na captura:
+
+| Tempo (s) | `PUBLISH` pub1 → broker1 | `ACK` broker1 → pub1 | `cwnd` |
+|---|---|---|---|
+| 7,027 | 1 | 1 | 1 |
+| 7,135 | 2 | 2 | 2 |
+| 7,237 | 4 | 4 | 4 |
+| 7,342 | 8 (3 × 61 B + 5 × 62 B) | 8 | 8 = `ssthresh` |
+| 7,446 | 8 ou mais (cortado pelo `head`) | … | ~9 (congestion avoidance) |
+
+A captura foi feita no broker1. O broker responde a cada `PUBLISH` de imediato, por isso cada `ACK` aparece menos de 1 ms depois do `PUBLISH` a que responde. Os 100 ms do RTT (50 ms na ida e 50 ms na volta, na L1) aparecem entre o último `ACK` de um grupo e o primeiro `PUBLISH` do grupo seguinte.
 
 ---
 
