@@ -8,6 +8,7 @@ import time
 from broker.subscriptions import SubscriptionTable
 from common.reliability import SendWindow
 from protocols import eventcast, subcontrol
+from common.topics import valid_filter, valid_topic
 
 
 #cada vez que um cliente se liga, o broker cria um Client cim tudo o q precisa sobre ele
@@ -195,7 +196,7 @@ class Broker:
 
         # se for subscribe pode subscrever. guarda o filtro e responde SUBACK que significa que o broker aceitou a subscricao
         if isinstance(message, subcontrol.Subscribe):
-            if client.role != subcontrol.ROLE_SUBSCRIBER:
+            if client.role != subcontrol.ROLE_SUBSCRIBER or not valid_filter(message.topic_filter):
                 self.send(client, subcontrol.SubAck(subcontrol.STATUS_ERROR))
                 return True
 
@@ -327,6 +328,10 @@ class Broker:
             eventcast.encode_ack(ack),
             _adress
         )
+        
+        #topico invalido: ja foi confirmado (para o publicador nao retransmitir para sempre), mas nao é encaminhado a ninguem
+        if not valid_topic(publication.topic):
+            return
 
         #pede a tabela os interessados e entrega uma copia a cada um
         interested = self.subscriptions.interested(publication.topic, publication.qos)

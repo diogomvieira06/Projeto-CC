@@ -262,6 +262,52 @@ class Publisher:
         # Processar ACKs que chegaram no final da espera
         self.receive_acks()
 
+    # Gera as publicacoes de todos os fluxos ao mesmo tempo, cada um ao seu ritmo
+    # (os fluxos correm em paralelo, nao um a seguir ao outro)
+    def publish_all(self, log_file):
+
+        start = time.monotonic()
+
+        # Estado de cada fluxo: quantas ja gerou e quando gera a proxima
+        #nao podiamos ter feito em threads, os 2 fluxos partilham a mesma janela, o mesmo socket UDP e o mesmo contador message_id
+        flows = []
+        for flow in self.publications:
+            flows.append({
+                "topic": flow["topic"],
+                "qos": flow["qos"],
+                "count": flow["count"],
+                "interval": 1.0 / flow["rate"],  # tempo entre publicacoes deste fluxo
+                "generated": 0, # publicacoes ja geradas
+                "next_at": start,# instante da proxima publicacao
+            })
+
+        while True:
+            now = time.monotonic()
+
+            # Cada fluxo cuja hora ja chegou gera a sua publicacao
+            for flow in flows:
+                while flow["generated"] < flow["count"] and flow["next_at"] <= now:
+                    payload = f"reading={flow['generated']}".encode("utf-8")
+                    self.generate(flow["topic"], flow["qos"], payload)
+                    flow["generated"] += 1
+                    
+                    # a proxima conta a partir da hora marcada, para os atrasos nao se acumularem
+                    flow["next_at"] += flow["interval"]
+
+            # Enviar o que couber na janela (e registar no log)
+            self.send_ready(log_file)
+
+            # Instantes das proximas publicacoes dos fluxos que ainda nao acabaram
+            unfinished = [flow["next_at"] for flow in flows if flow["generated"] < flow["count"]]
+            if not unfinished:
+                break  # todos os fluxos geraram o seu count: segue-se o drain
+
+            # Esperar ate a proxima publicacao de algum fluxo,
+            # a tratar ACK, envios e retransmissoes entretanto
+            self.wait_with_reliability(
+                max(0.0, min(unfinished) - time.monotonic()),
+                log_file=log_file
+            )
     
     # Coordena o funcionamento do publisher
     def run(self):
@@ -275,30 +321,8 @@ class Publisher:
             # Abrir o ficheiro de log
             with open(self.log_path, "w", encoding="utf-8") as log_file:
 
-                # Percorrer os fluxos definidos na configuração
-                for flow in self.publications:
-                    topic = flow["topic"]
-                    qos = flow["qos"]
-                    count = flow["count"]
-                    rate = flow["rate"]
-
-                    # Intervalo entre publicações
-                    interval = 1.0 / rate
-
-                    # Enviar count publicações
-                    for i in range(count):
-
-                        # Gerar conteúdo sintético
-                        payload = f"reading={i}".encode("utf-8")
-
-                        # Gerar a publicacao e enviar o que couber na janela
-                        self.generate(topic, qos, payload)
-                        self.send_ready(log_file)
-
-                        # Verificar ACKs, enviar e retransmitir enquanto aguardamos
-                        # pela proxima publicacao
-                        if i < count - 1:
-                            self.wait_with_reliability(interval, log_file=log_file)
+                # Gerar e enviar as publicacoes de todos os fluxos, em paralelo
+                self.publish_all(log_file)
 
                 # Drain: continuar a enviar o que ficou na fila e a retransmitir ate
                 # estar tudo confirmado, ou ate passarem drain segundos depois do

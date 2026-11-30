@@ -30,6 +30,10 @@ from protocols import eventcast
 SEQ_MODULO = eventcast.MAX_UINT32 + 1 # numeros de sequencia vao de 0 a 2^32 - 1
 DUPLICATE_ACK_THRESHOLD = 3 # ACK posteriores para dar uma publicacao como perdida
 
+# Distancia maxima entre o seq mais antigo por confirmar e o ultimo enviado
+# (muito abaixo de 2^31, para a comparacao de seqs depois da volta continuar correta)
+MAX_SPAN = 1024
+
 
 class SendWindow:
     def __init__(self, retry_interval = 1.0, min_retry_interval=0.2, initial_ssthresh = 8.0, max_window = 32):
@@ -89,9 +93,12 @@ class SendWindow:
         """Quantos seqs vao do send_base ao ultimo enviado."""
         return (self.seq - self.send_base + 1) % SEQ_MODULO
 
-    #ha espaco se as posicoes ocupadas forem menos do que a cwnd
+    #ha espaco se houver menos publicacoes por confirmar (em voo) do que a cwnd.
+    #conta-se o que esta em voo, nao o intervalo de seqs: assim uma publicacao perdida
+    #nao impede as seguintes de sair enquanto espera pela retransmissao
     def has_space(self):
-        return self.occupied() < max(1, int(self.cwnd))
+        return (len(self.pending) < max(1, int(self.cwnd))
+                and self.occupied() < MAX_SPAN)
 
 
     def has_pending(self):

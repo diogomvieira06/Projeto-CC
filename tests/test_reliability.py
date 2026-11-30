@@ -188,5 +188,16 @@ class SendWindowTests(unittest.TestCase):
         # dos 60 s de duration do subscritor nos testes da fase 2
         self.assertLess(now, 45)
 
+    def test_lost_message_does_not_block_new_ones(self):
+        # A janela limita as publicacoes em voo (por confirmar), nao o intervalo de seqs:
+        # enquanto a 1 espera pela retransmissao, as confirmadas libertam lugar para novas
+        window = window_with(10)
+        window.cwnd = 2.0
+        self.assertEqual(seqs(window.ready_to_send(0.0)), [1, 2])  # a 1 "perdeu-se"
+        window.on_ack(2, 0.05)
+        self.assertEqual(window.send_base, 1)                       # a janela nao deslizou
+        self.assertTrue(window.has_pending())
+        self.assertNotEqual(window.ready_to_send(0.05), [])         # mas sai uma nova
+
 if __name__ == "__main__":
     unittest.main()

@@ -6,6 +6,7 @@
 ## start_after    = 2                          "start_after": 2.0,
 ## publish = north/... qos=1 count=1 rate=1    "publish": [{"topic": "north/...", "qos": 1, ...}]}
 
+from common.topics import valid_filter, valid_topic
 
 # Chaves que aparecem exatamente uma vez em cada papel (tabela 4)
 REQUIRED_KEYS = {
@@ -113,6 +114,8 @@ def load_config(path, role):
         for value in config["publish"]:
             parts = value.split()
             topic = parts[0]
+            if not valid_topic(topic):
+                raise ValueError(f"{path}: topico invalido em publish = {value} (tem de ser regiao/estacao/metrica)")
 
             options = {}
             for option in parts[1:]:
@@ -148,6 +151,8 @@ def load_config(path, role):
         for value in config["subscribe"]:
             parts = value.split()
             topic_filter = parts[0]
+            if not valid_filter(topic_filter):
+                raise ValueError(f"{path}: filtro invalido em subscribe = {value}")
 
             options = {}
             for option in parts[1:]:
@@ -181,6 +186,8 @@ def load_config(path, role):
                 options[name] = option_value
 
             if "subscribe" in options:
+                if not valid_filter(options["subscribe"]):
+                    raise ValueError(f"{path}: filtro invalido em at = {value}")
                 if options.get("qos") not in ("1", "2"):
                     raise ValueError(f"{path}: qos tem de ser 1 ou 2 em at = {value}")
                 
@@ -192,6 +199,8 @@ def load_config(path, role):
                 }
 
             elif "unsubscribe" in options:
+                if not valid_filter(options["unsubscribe"]):
+                    raise ValueError(f"{path}: filtro invalido em at = {value}")
                 action = {
                     "time": seconds,
                     "action": "unsubscribe",
