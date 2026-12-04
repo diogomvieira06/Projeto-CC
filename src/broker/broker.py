@@ -4,6 +4,7 @@
 import selectors
 import socket
 import time
+import sys
 
 from broker.subscriptions import SubscriptionTable
 from common.reliability import SendWindow
@@ -27,6 +28,11 @@ class Client:
         self.window = SendWindow()
         # Instante desde o qual existem entregas sem confirmacao
         self.unconfirmed_since = None
+        
+        #so nas ligacoes a brokers vizinhos(fase 4):
+        self.peer = None# (ip, porta TCP) do vizinho, tal como vem na chave peer
+        self.outgoing = False# True se fomos nos a iniciar a ligacao (somos o "cliente")
+        self.connecting = False# True enquanto o connect() nao tiver terminado
 
 
 class Broker:
@@ -48,6 +54,11 @@ class Broker:
         self.sessions = {}
         self.next_session_id = 1
         self.subscriptions = SubscriptionTable()
+        
+        #fase 4: brokers vizinhos, tal como vem nas chaves peer (lista de (ip, porta TCP))
+        self.peer_addresses = config.get("peer", [])
+        self.peers = {}# (ip, porta) do vizinho -> Client da ligacao com ele
+        self.peer_retry_at = {}# (ip, porta) do vizinho -> quando voltar a tentar ligar
 
     
     def start(self):
@@ -111,6 +122,11 @@ class Broker:
                         timeout,
                         max(0, next_evict - time.monotonic())
                     )
+                    
+                #ligar aos vizinhos que nos cabe iniciar e q ainda nao estao ligados
+                #enquanto faltar algum, acordar pelo menos a cada 0,5s para tentar outra vez
+                if self.connect_peers():
+                    timeout = min(timeout, 0.5)
 
                 # Esperar por eventos TCP ou UDP
                 events = self.selector.select(timeout=timeout)
@@ -121,6 +137,8 @@ class Broker:
                         self.accept_client()
                     elif key.data == "udp":
                         self.handle_datagram()
+                    elif key.data.connecting:
+                        self.finish_connect(key.data)# o connect() a um vizinho terminou
                     else:
                         self.handle_client(key.data)  # key.data e o Client desse socket
 
@@ -138,6 +156,77 @@ class Broker:
             self.tcp_socket.close()
             self.udp_socket.close()
 
+
+    # Quando dois brokers se tem um ao outro como peer, so um deles inicia a ligacao:
+    # o que tiver o endereco de controlo (IP, porta) menor. Assim nunca ficam duas sessoes
+    # entre o mesmo par. Na linha broker1 - broker2 - broker3, o broker1 liga ao broker2
+    # e o broker2 liga ao broker3.
+    def initiates(self, peer):
+        mine = (socket.inet_aton(self.bind), self.control_port)
+        theirs = (socket.inet_aton(peer[0]), peer[1])
+        
+        return mine < theirs
+
+
+    # Tenta ligar aos vizinhos que nos cabe iniciar e que ainda nao tem ligacao.
+    # Devolve True se ainda falta ligar a algum (o ciclo principal acorda mais vezes).
+    def connect_peers(self):
+        now = time.monotonic()
+        missing = False
+        for peer in self.peer_addresses:
+            if not self.initiates(peer):
+                continue  # e o vizinho que liga a nos
+            
+            client = self.peers.get(peer)
+            if client is not None and client.session_id is not None:
+                continue  # ja ha sessao
+            
+            missing = True
+            if client is None and now >= self.peer_retry_at.get(peer, 0):
+                self.connect_peer(peer)
+        return missing
+    
+    
+    # Inicia a ligacao TCP a um vizinho sem bloquear o broker: o connect() fica em curso
+    # e o selector avisa quando terminar (o socket fica pronto para escrita)
+    def connect_peer(self, peer):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.bind((self.bind, 0))  # sair pelo endereco do broker (o vizinho reconhece-nos pelo IP)
+        sock.setblocking(False)
+
+        client = Client(sock, peer)
+        client.peer = peer
+        client.role = subcontrol.ROLE_BROKER
+        client.outgoing = True
+        client.connecting = True
+
+        self.clients.add(client)
+        self.peers[peer] = client
+        sock.connect_ex(peer)  # devolve logo; o resultado chega pelo selector
+        self.selector.register(sock, selectors.EVENT_WRITE, data=client)
+
+
+    # O connect() terminou: se falhou (vizinho ainda nao esta a escuta), fecha e tenta mais
+    # tarde; se ligou, passa a ler a ligacao e envia o HELLO como broker
+    def finish_connect(self, client):
+        error = client.sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+        if error != 0:
+            self.close_client(client)
+            return
+
+        client.connecting = False
+        client.sock.setblocking(True)
+        self.selector.modify(client.sock, selectors.EVENT_READ, data=client)
+        self.send(client, subcontrol.Hello(subcontrol.ROLE_BROKER, self.data_port, self.broker_id))
+
+    #procura o vizinho da chave peer com este IP (None se o IP nao for de um vizinho)
+    def peer_with_ip(self, ip):
+        for peer in self.peer_addresses:
+            if peer[0] == ip:
+                return peer
+
+        return None
+    
     # --- Plano de controlo (TCP) ---
 
     #aceita a ligacao, cria um Client e regista o socket mo selector com o proprio Client
@@ -176,8 +265,18 @@ class Broker:
         """Trata uma mensagem SubControl; devolve False se a ligacao deve ser fechada."""
 
         if isinstance(message, subcontrol.Hello): # verifica se o cliente ja tinha a sessao aberta
-            if client.session_id is not None:
-                return False  # segundo HELLO na mesma ligacao
+            if client.session_id is not None or client.outgoing:
+                return False  # segundo HELLO na mesma ligacao na mesma ligacao, ou HELLO do lado errado
+            
+            #um broker so é aceite se for um vizinho da configuracao, e uma so vez
+            if message.role == subcontrol.ROLE_BROKER:
+                peer = self.peer_with_ip(client.adress[0])
+                
+                if peer is None or peer in self.peers:
+                    return False
+                
+                client.peer = peer
+                self.peers[peer] = client
 
             client.session_id = self.next_session_id
             self.next_session_id += 1
@@ -189,7 +288,21 @@ class Broker:
             self.sessions[client.session_id] = client
 
             self.send(client, subcontrol.Welcome(client.session_id, self.data_port)) # envia a mensagem de boas vindas com o id da sessao e a porta UDP do broker
+            if client.peer is not None:
+                self.log(f"sessao {client.session_id} com vizinho {message.client_id} {client.peer[0]} : {client.peer[1]} (ligou se a nos)")
+                
             return True
+        
+        # WELCOME: so o recebemos nas ligacoes que iniciamos a um vizinho. O session_id e o
+        # que o vizinho atribuiu a esta ligacao; a porta UDP dele vem no WELCOME
+        if isinstance(message, subcontrol.Welcome):
+            if not client.outgoing or client.session_id is not None:
+                return False
+            client.session_id = message.session_id
+            client.data_adress = (client.peer[0], message.data_port)
+            self.log(f"sessao {client.session_id} com o vizinho {client.peer[0]}:{client.peer[1]} (ligamos nos)")
+            return True
+        
 
         if client.session_id is None:
             return False  # qualquer outra mensagem antes do HELLO e um erro
@@ -216,6 +329,13 @@ class Broker:
             return False  # terminacao ordenada
 
         return False  # WELCOME, SUBACK ou UNSUBACK nao sao enviados por clientes
+    
+    
+    # Mensagens de diagnostico para o terminal (stderr); o broker nao escreve registo de entregas
+    def log(self, text):
+        print(f"{self.broker_id}: {text}", file=sys.stderr, flush=True)
+
+
 
     #envia uma mensagem. Se a ligacao ja tiver caido, ignora o erro: sera fechada na proxima leitura
     def send(self, client, message):
@@ -228,9 +348,18 @@ class Broker:
     def close_client(self, client):
         self.clients.discard(client)
 
-        if client.session_id is not None:
-            self.sessions.pop(client.session_id, None)
+        # So se apaga a sessao se for nossa: numa ligacao que iniciamos a um vizinho,
+        # o session_id foi atribuido por ele e pode coincidir com um dos nossos
+        if client.session_id is not None and self.sessions.get(client.session_id) is client:
+            self.sessions.pop(client.session_id)
             self.subscriptions.remove_all(client.session_id)
+
+        # Ligacao a um vizinho: esquece-a; se formos nos a iniciar, tenta-se outra vez daqui a 0,5 s
+        if client.peer is not None and self.peers.get(client.peer) is client:
+            del self.peers[client.peer]
+            self.peer_retry_at[client.peer] = time.monotonic() + 0.5
+            if client.session_id is not None:
+                self.log(f"sessao com o vizinho {client.peer[0]}:{client.peer[1]} terminou")
 
         # As entregas pendentes deste cliente estao na sua janela: deixam de
         # ser enviadas ou retransmitidas porque o cliente sai de sessions

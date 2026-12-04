@@ -317,6 +317,23 @@ t_f3_3() {   # segundos de pausa opcionais (por omissao 3)
     fi
 }
 
+t_f4_sessoes() {
+    titulo "F4-0 - Sessoes entre brokers vizinhos (broker2 arranca 2 s depois)"
+    confirma "L1 a L4 sem perdas nem atraso"
+    prepara
+    arranca broker broker1 fase4/broker1.conf
+    arranca broker broker3 fase4/broker3.conf
+    sleep 2
+    arranca broker broker2 fase4/broker2.conf
+    sleep 4
+    echo "  $(date +%T)  a terminar os brokers (este teste so verifica as sessoes)"
+    parar
+    espera
+    echo
+    echo "  Esperado: broker1 -> broker2 (ligamos nos) e broker2 -> broker3 (ligamos nos),"
+    echo "  e do outro lado de cada uma 'ligou-se a nos'; nenhuma sessao broker1 - broker3."
+}
+
 lista() {
     cat <<'LISTA'
 Uso: ./demo/teste.sh <teste>
@@ -330,6 +347,7 @@ Uso: ./demo/teste.sh <teste>
   f3-1    seletividade e filtros sobrepostos, com contagem na captura
   f3-2    G1 e G2 com 20% de perdas
   f3-3 [s] sub3 parado s segundos (3 por omissao); os outros nao sao afetados
+  f4-0    sessoes entre os tres brokers vizinhos
   parar   termina processos que tenham ficado a correr
 
 Registos em /tmp/tp2, capturas em /tmp/tp2/capturas.
@@ -346,6 +364,7 @@ case "${1:-}" in
     f3-1)  t_f3_1 ;;
     f3-2)  t_f3_2 ;;
     f3-3)  t_f3_3 "${2:-3}" ;;
+    f4-0)  t_f4_sessoes ;;
     parar) parar; echo "Processos terminados." ;;
     *)     lista ;;
 esac
