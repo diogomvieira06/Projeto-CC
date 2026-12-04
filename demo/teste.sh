@@ -46,6 +46,18 @@ confirma() {
     echo
     echo ">>> No CORE: $1"
     read -r -p ">>> Carrega Enter quando estiver pronto (Ctrl+C cancela) " _
+    rede_l1
+    echo
+}
+
+# Mostra o que esta realmente configurado na L1 (r1 eth0 <-> r2 eth0), lido do netem do CORE
+rede_l1() {
+    local r e cfg
+    printf "  Rede na L1, lida do CORE:"
+    for r in r1 r2; do
+        cfg=$(no "$r" tc qdisc show dev eth0 2>/dev/null | grep -o 'delay [^ ]*\|loss [^ ]*' | tr '\n' ' ')
+        printf "  %s->%s: %s" "$r" "$([ "$r" = r1 ] && echo r2 || echo r1)" "${cfg:-sem perdas nem atraso}"
+    done
     echo
 }
 
@@ -63,6 +75,35 @@ arranca() {    # arranca <papel> <id> <config, relativa a configs/>
     echo "  $(date +%T)  [$id] ./run.sh $role --id $id --config $conf"
     no "$id" setsid -w "$PROJ/run.sh" "$role" --id "$id" --config "$conf" > "$OUT/$id.out" 2>&1 &
     JOBS+=($!)
+}
+
+# Espera que cada subscritor tenha a sessao e as subscricoes confirmadas pelo broker,
+# antes de arrancar os publicadores: com perdas, o proprio TCP do SubControl pode demorar
+# varios segundos (SYN ou HELLO perdidos), e as publicacoes feitas antes da subscricao
+# nao sao devidas a esse subscritor. Mede-se pelos bytes recebidos do broker na ligacao
+# TCP: WELCOME (10 bytes) + um SUBACK (5 bytes) por cada chave subscribe da configuracao.
+espera_subscricoes() {     # espera_subscricoes <id> <config> [<id> <config> ...]
+    local id conf n alvo broker recebidos limite
+    limite=$((SECONDS + 30))
+    while [ $# -ge 2 ]; do
+        id=$1; conf=$PROJ/configs/$2; shift 2
+        n=$(tr -d '\r' < "$conf" | grep -c '^[[:space:]]*subscribe[[:space:]]*=')
+        alvo=$((10 + 5 * n))
+        broker=$(tr -d '\r' < "$conf" | grep '^[[:space:]]*broker_control' | cut -d= -f2 | cut -d'#' -f1 | tr -d ' ')
+        while :; do
+            recebidos=$(no "$id" ss -tniH state established dst "$broker" 2>/dev/null \
+                        | grep -o 'bytes_received:[0-9]*' | head -n 1 | cut -d: -f2)
+            if [ "${recebidos:-0}" -ge "$alvo" ]; then
+                echo "  $(date +%T)  [$id] sessao e $n subscricao(oes) confirmadas pelo broker"
+                break
+            fi
+            if [ $SECONDS -ge $limite ]; then
+                echo "  $(date +%T)  [$id] AVISO: subscricao ainda nao confirmada; a continuar na mesma"
+                break
+            fi
+            sleep 0.2
+        done
+    done
 }
 
 # Espera que todos os processos terminem sozinhos (duration / drain)
@@ -144,7 +185,8 @@ t_f1() {
     confirma "L1 sem perdas nem atraso (Loss = 0, Delay = 0)"
     prepara; captura_inicio f1
     arranca broker broker1 fase1/broker1.conf; sleep 1
-    arranca subscriber sub1 fase1/sub1.conf; sleep 1
+    arranca subscriber sub1 fase1/sub1.conf
+    espera_subscricoes sub1 fase1/sub1.conf
     arranca publisher pub1 fase1/pub1.conf
     espera; captura_fim
     verifica $(pub pub1 fase1/pub1.conf) $(sub sub1 fase1/sub1.conf)
@@ -166,7 +208,8 @@ t_f2_2() {
     confirma "L1 com Loss = 20 (%) e Delay = 0"
     prepara; captura_inicio f2-2
     arranca broker broker1 fase2/broker1.conf; sleep 1
-    arranca subscriber sub1 fase2/sub1.conf; sleep 1
+    arranca subscriber sub1 fase2/sub1.conf
+    espera_subscricoes sub1 fase2/sub1.conf
     arranca publisher pub1 fase2/pub1.conf
     espera; captura_fim
     verifica $(pub pub1 fase2/pub1.conf) $(sub sub1 fase2/sub1.conf)
@@ -176,7 +219,8 @@ t_f2_2() {
 t_f2_pausa() {   # t_f2_pausa <segundos>
     prepara
     arranca broker broker1 fase2/broker1.conf; sleep 1
-    arranca subscriber sub1 fase2/sub1.conf; sleep 1
+    arranca subscriber sub1 fase2/sub1.conf
+    espera_subscricoes sub1 fase2/sub1.conf
     arranca publisher pub1 fase2/pub1.conf
     sleep 6; pausa sub1 "$1"
     espera
@@ -203,7 +247,8 @@ t_f2_5() {
     confirma "L1 com Delay = 50000 (us) e Loss = 0"
     prepara; captura_inicio f2-5
     arranca broker broker1 fase2/broker1.conf; sleep 1
-    arranca subscriber sub1 fase2/sub1.conf; sleep 1
+    arranca subscriber sub1 fase2/sub1.conf
+    espera_subscricoes sub1 fase2/sub1.conf
     arranca publisher pub1 fase2/pub1-janela.conf
     espera; captura_fim
     verifica $(pub pub1 fase2/pub1-janela.conf) $(sub sub1 fase2/sub1.conf)
@@ -217,7 +262,8 @@ t_f2_5() {
 
 t_f3_arranque() {
     arranca broker broker1 fase3/broker1.conf; sleep 1
-    for i in 1 2 3 4; do arranca subscriber sub$i fase3/sub$i.conf; done; sleep 1
+    for i in 1 2 3 4; do arranca subscriber sub$i fase3/sub$i.conf; done
+    espera_subscricoes sub1 fase3/sub1.conf sub2 fase3/sub2.conf sub3 fase3/sub3.conf sub4 fase3/sub4.conf
     for i in 1 2 3; do arranca publisher pub$i fase3/pub$i.conf; done
 }
 
@@ -246,8 +292,8 @@ t_f3_1() {
 }
 
 t_f3_2() {
-    titulo "F3-2 - G1 e G2 com 20% de perdas: completo; G2 sem duplicados, G1 com repeticoes"
-    confirma "L1 com Loss = 20 (%) e Delay = 0"
+    titulo "F3-2 - G1 e G2 com perdas na L1: completo; G2 sem duplicados, G1 com repeticoes"
+    confirma "L1 com perdas (Loss = 20 no guiao; podes experimentar outros valores) e Delay = 0"
     prepara; captura_inicio f3-2
     t_f3_arranque
     espera; captura_fim
