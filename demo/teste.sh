@@ -46,19 +46,27 @@ confirma() {
     echo
     echo ">>> No CORE: $1"
     read -r -p ">>> Carrega Enter quando estiver pronto (Ctrl+C cancela) " _
-    rede_l1
+    rede
     echo
 }
 
-# Mostra o que esta realmente configurado na L1 (r1 eth0 <-> r2 eth0), lido do netem do CORE
-rede_l1() {
-    local r e cfg
-    printf "  Rede na L1, lida do CORE:"
-    for r in r1 r2; do
-        cfg=$(no "$r" tc qdisc show dev eth0 2>/dev/null | grep -o 'delay [^ ]*\|loss [^ ]*' | tr '\n' ' ')
-        printf "  %s->%s: %s" "$r" "$([ "$r" = r1 ] && echo r2 || echo r1)" "${cfg:-sem perdas nem atraso}"
+# Mostra o que esta realmente configurado em cada ligacao entre routers (netem do CORE).
+# A ligacao Ln usa a rede 10.0.1n.0/24; em cada ponta procura-se a interface com esse IP.
+# O netem de uma interface atua sobre o que SAI por ela: "r1->r2" e o sentido de r1 para r2.
+rede() {
+    local n a b r o ifc cfg linha
+    echo "  Rede lida do CORE:"
+    for n in 1 2 3 4; do
+        case $n in 1) a=r1; b=r2;; 2) a=r2; b=r3;; 3) a=r3; b=r4;; 4) a=r4; b=r1;; esac
+        linha="    L$n:"
+        for r in $a $b; do
+            o=$([ "$r" = "$a" ] && echo "$b" || echo "$a")
+            ifc=$(no "$r" ip -o -4 addr show 2>/dev/null | awk -v p="10.0.1$n." 'index($4, p) == 1 {print $2}')
+            cfg=$(no "$r" tc qdisc show dev "$ifc" 2>/dev/null | grep -o 'delay [^ ]*\|loss [^ ]*' | tr '\n' ' ')
+            linha="$linha  $r->$o: ${cfg:-sem perdas nem atraso}"
+        done
+        echo "$linha"
     done
-    echo
 }
 
 # Cria as pastas e apaga os registos do teste anterior
@@ -138,16 +146,17 @@ pausa() {      # pausa <id> <segundos>
 }
 
 # Captura no broker1 (TCP e UDP, sem o OSPF)
-captura_inicio() {     # captura_inicio <nome>
+captura_inicio() {     # captura_inicio <nome> [no, por omissao broker1]
     CAP=$CAPS/$1.pcap
-    no broker1 tcpdump -i eth0 -w "$CAP" tcp or udp > "$OUT/tcpdump.txt" 2>&1 &
+    CAPNODE=${2:-broker1}
+    no "$CAPNODE" tcpdump -i eth0 -w "$CAP" tcp or udp > "$OUT/tcpdump.txt" 2>&1 &
     CAPJOB=$!
     sleep 1
-    echo "  $(date +%T)  [broker1] captura em $CAP"
+    echo "  $(date +%T)  [$CAPNODE] captura em $CAP"
 }
 
 captura_fim() {
-    no broker1 pkill -INT -f "tcpdump -i eth0 -w $CAP"
+    no "$CAPNODE" pkill -INT -f "tcpdump -i eth0 -w $CAP"
     wait "$CAPJOB" 2>/dev/null
     echo "  captura guardada: $CAP  (abrir no Wireshark: wireshark $CAP &)"
 }
@@ -178,8 +187,8 @@ parar() {
     for node in $(ls "$SESSION" | grep -E '^(broker|pub|sub)[0-9]+$'); do
         no "$node" pkill -CONT -f "main[.]py (broker|publisher|subscriber) --id" 2>/dev/null
         no "$node" pkill -TERM -f "main[.]py (broker|publisher|subscriber) --id" 2>/dev/null
+        no "$node" pkill -INT -f "tcpdump -i eth0 -w $CAPS" 2>/dev/null
     done
-    no broker1 pkill -INT -f "tcpdump -i eth0 -w $CAPS" 2>/dev/null
 }
 trap 'echo; echo "Interrompido: a terminar os processos..."; parar; wait 2>/dev/null; exit 130' INT
 
@@ -339,6 +348,51 @@ t_f4_sessoes() {
     echo "  e do outro lado de cada uma 'ligou-se a nos'; nenhuma sessao broker1 - broker3."
 }
 
+t_f4_arranque() {
+    arranca broker broker1 fase4/broker1.conf
+    arranca broker broker2 fase4/broker2.conf
+    arranca broker broker3 fase4/broker3.conf
+    sleep 2   # tempo para as sessoes entre vizinhos
+    for i in 1 2 3 4; do arranca subscriber sub$i fase4/sub$i.conf; done
+    espera_subscricoes sub1 fase4/sub1.conf sub2 fase4/sub2.conf sub3 fase4/sub3.conf sub4 fase4/sub4.conf
+    sleep 1   # tempo para as subscricoes se propagarem entre brokers
+    for i in 1 2 3; do arranca publisher pub$i fase4/pub$i.conf; done
+}
+
+t_f4_verifica() {
+    verifica $(pub pub1 fase4/pub1.conf) $(pub pub2 fase4/pub2.conf) $(pub pub3 fase4/pub3.conf) \
+             $(sub sub1 fase4/sub1.conf) $(sub sub2 fase4/sub2.conf) \
+             $(sub sub3 fase4/sub3.conf) $(sub sub4 fase4/sub4.conf)
+    echo
+    echo "  sub4 (subscreve aos 10 s e cancela aos 20 s): recebeu de north/station8/temperature"
+    echo "    $(grep -c 'north/station8' "$LOGS/sub4.log") entregas, message_id de $(grep 'north/station8' "$LOGS/sub4.log" | awk '{print $4}' | sort -n | head -n 1) a $(grep 'north/station8' "$LOGS/sub4.log" | awk '{print $4}' | sort -n | tail -n 1)"
+    echo
+    echo "  Trafego em cada ligacao entre brokers (captura no broker2, tools/ligacoes.py):"
+    python3 "$PROJ/tools/ligacoes.py" "$CAP"
+}
+
+t_f4_1() {
+    titulo "F4-1 - Tres brokers: entrega a dois saltos, subscricao a meio e cancelamento"
+    confirma "todas as ligacoes sem perdas nem atraso"
+    prepara; captura_inicio f4-1 broker2
+    t_f4_arranque
+    espera; captura_fim
+    t_f4_verifica
+    echo
+    echo "  Esperado: RESULTADO OK; south/station2/humidity em nenhuma ligacao entre brokers;"
+    echo "  north/station8/temperature entre brokers so enquanto o sub4 a subscreveu."
+}
+
+t_f4_2() {
+    titulo "F4-2 - Tres brokers com perdas nas ligacoes entre brokers"
+    confirma "L2 e L3 com Loss = 20 (%) (sao as ligacoes broker1-broker2 e broker2-broker3)"
+    prepara; captura_inicio f4-2 broker2
+    t_f4_arranque
+    espera; captura_fim
+    t_f4_verifica
+    echo; echo ">>> No fim: volta a por L2 e L3 com Loss = 0"
+}
+
 lista() {
     cat <<'LISTA'
 Uso: ./demo/teste.sh <teste>
@@ -353,6 +407,8 @@ Uso: ./demo/teste.sh <teste>
   f3-2    G1 e G2 com 20% de perdas
   f3-3 [s] sub3 parado s segundos (3 por omissao); os outros nao sao afetados
   f4-0    sessoes entre os tres brokers vizinhos
+  f4-1    tres brokers: dois saltos, subscricao a meio, cancelamento, trafego por ligacao
+  f4-2    o mesmo com 20% de perdas em L2 e L3 (entre brokers)
   parar   termina processos que tenham ficado a correr
 
 Registos em /tmp/tp2, capturas em /tmp/tp2/capturas.
@@ -370,6 +426,8 @@ case "${1:-}" in
     f3-2)  t_f3_2 ;;
     f3-3)  t_f3_3 "${2:-3}" ;;
     f4-0)  t_f4_sessoes ;;
+    f4-1)  t_f4_1 ;;
+    f4-2)  t_f4_2 ;;
     parar) parar; echo "Processos terminados." ;;
     *)     lista ;;
 esac

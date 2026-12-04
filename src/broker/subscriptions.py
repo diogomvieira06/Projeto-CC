@@ -13,7 +13,9 @@ def matches(topic, topic_filter):
 class SubscriptionTable:
 
     def __init__(self):
-        self.filters = {} # session_id -> {filtro: qos}
+        # quem subscreveu -> {filtro: qos}. Quem subscreveu e o Client da ligacao: um
+        # subscritor local ou um broker vizinho (que subscreve em nome dos que estao do lado dele)
+        self.filters = {}
 
     #guarda um filtro, se ja existia atualiza o qos
     def add(self, session_id, topic_filter, qos):
@@ -32,6 +34,19 @@ class SubscriptionTable:
         self.filters.pop(session_id, None)
 
 
+
+    def merged_filters(self, exclude=None):
+        """{filtro: maior qos} de todas as subscricoes, exceto as de exclude.
+        E o que um broker anuncia a um vizinho: tudo o que lhe interessa, menos o que
+        veio desse mesmo vizinho (split horizon).
+        """
+        merged = {}
+        for owner, owner_filters in self.filters.items():
+            if owner is exclude:
+                continue
+            for topic_filter, qos in owner_filters.items():
+                merged[topic_filter] = max(qos, merged.get(topic_filter, 0))
+        return merged
 
     def interested(self, topic, stream_qos):
         """Devolve {session_id: qos da entrega} dos subscritores interessados no topico.

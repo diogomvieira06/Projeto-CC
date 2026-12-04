@@ -10,6 +10,7 @@ from broker.subscriptions import SubscriptionTable
 from common.reliability import SendWindow
 from protocols import eventcast, subcontrol
 from common.topics import valid_filter, valid_topic
+from collections import deque
 
 
 #cada vez que um cliente se liga, o broker cria um Client cim tudo o q precisa sobre ele
@@ -33,6 +34,24 @@ class Client:
         self.peer = None# (ip, porta TCP) do vizinho, tal como vem na chave peer
         self.outgoing = False# True se fomos nos a iniciar a ligacao (somos o "cliente")
         self.connecting = False# True enquanto o connect() nao tiver terminado
+        
+        self.announced = {}       # filtros que ja anunciamos a este vizinho: {filtro: qos}
+
+        # seqs das ultimas publicacoes recebidas deste emissor (publicador ou vizinho), para
+        # reconhecer retransmissoes: um PUBLISH com um seq ja visto e a mesma transmissao
+        # repetida (o nosso ACK perdeu-se). Confirma-se outra vez, mas nao se reencaminha.
+        self.seen_seqs = set()
+        self.seen_order = deque()
+
+    def first_time(self, seq):
+        """True se este seq ainda nao tinha chegado deste emissor (e passa a ficar registado)."""
+        if seq in self.seen_seqs:
+            return False
+        self.seen_seqs.add(seq)
+        self.seen_order.append(seq)
+        if len(self.seen_order) > 4096:  # guarda so os mais recentes (bem mais do que a janela)
+            self.seen_seqs.discard(self.seen_order.popleft())
+        return True
 
 
 class Broker:
@@ -59,6 +78,8 @@ class Broker:
         self.peer_addresses = config.get("peer", [])
         self.peers = {}# (ip, porta) do vizinho -> Client da ligacao com ele
         self.peer_retry_at = {}# (ip, porta) do vizinho -> quando voltar a tentar ligar
+        
+        self.stopping = False# True no fim: deixa de anunciar alteracoes aos vizinhos
 
     
     def start(self):
@@ -92,11 +113,8 @@ class Broker:
                 # Acordar quando expirar o proximo temporizador de alguma janela
                 #pergunta-se a cada janela quando expira o seu próximo temporizador (next_deadline), e fica-se com o mais próximo. 
                 #As janelas sem nada pendente devolvem None, e são ignoradas.
-                deadlines = [
-                    client.window.next_deadline()
-                    for client in self.sessions.values()
-                    if client.role == subcontrol.ROLE_SUBSCRIBER
-                ]
+                deadlines = [client.window.next_deadline() for client in self.receivers()]
+                
                 deadlines = [d for d in deadlines if d is not None]
 
                 if deadlines:
@@ -149,6 +167,8 @@ class Broker:
                 self.retransmit_pending()
 
         finally:
+            self.stopping = True
+            
             for client in list(self.clients):
                 self.close_client(client)
 
@@ -227,6 +247,47 @@ class Broker:
 
         return None
     
+    
+    # Todos os destinos de entregas, cada um com a sua janela: os subscritores e os
+    # vizinhos com sessao estabelecida
+    def receivers(self):
+        subscribers = [c for c in self.sessions.values() if c.role == subcontrol.ROLE_SUBSCRIBER]
+        peers = [p for p in self.peers.values() if p.session_id is not None]
+        return subscribers + peers
+
+    # Encontra a sessao de um datagrama pelo session_id e pelo endereco UDP de origem.
+    # As sessoes que criamos estao em self.sessions; numa ligacao que iniciamos a um vizinho,
+    # o session_id foi dado por ele, por isso procura-se tambem nos vizinhos
+    def find_session(self, session_id, address):
+        client = self.sessions.get(session_id)
+        if client is not None and client.data_adress == address:
+            return client
+        for peer in self.peers.values():
+            if peer.outgoing and peer.session_id == session_id and peer.data_adress == address:
+                return peer
+        return None
+
+    # Propagacao de subscricoes: a cada vizinho anunciam-se (com SUBSCRIBE e UNSUBSCRIBE)
+    # os filtros de todos os subscritores locais e de todos os OUTROS vizinhos, com o maior qos
+    # pedido para cada um. Nunca se anuncia a um vizinho o que veio dele (split horizon).
+    # So se envia a diferenca para o que ja foi anunciado antes.
+    def update_announcements(self):
+        if self.stopping:
+            return
+        for peer in list(self.peers.values()):
+            if peer.session_id is None:
+                continue  # sessao ainda nao estabelecida: anuncia-se quando estiver
+            wanted = self.subscriptions.merged_filters(exclude=peer)
+            for topic_filter, qos in wanted.items():
+                if peer.announced.get(topic_filter) != qos:
+                    self.send(peer, subcontrol.Subscribe(qos, topic_filter))
+            for topic_filter in peer.announced:
+                if topic_filter not in wanted:
+                    self.send(peer, subcontrol.Unsubscribe(topic_filter))
+            peer.announced = wanted
+    
+    
+    
     # --- Plano de controlo (TCP) ---
 
     #aceita a ligacao, cria um Client e regista o socket mo selector com o proprio Client
@@ -290,6 +351,7 @@ class Broker:
             self.send(client, subcontrol.Welcome(client.session_id, self.data_port)) # envia a mensagem de boas vindas com o id da sessao e a porta UDP do broker
             if client.peer is not None:
                 self.log(f"sessao {client.session_id} com vizinho {message.client_id} {client.peer[0]} : {client.peer[1]} (ligou se a nos)")
+                self.update_announcements()# o novo vizinho fica a saber o que ja nos interessa
                 
             return True
         
@@ -301,6 +363,7 @@ class Broker:
             client.session_id = message.session_id
             client.data_adress = (client.peer[0], message.data_port)
             self.log(f"sessao {client.session_id} com o vizinho {client.peer[0]}:{client.peer[1]} (ligamos nos)")
+            self.update_announcements()  # o vizinho fica a saber o que ja nos interessa
             return True
         
 
@@ -309,20 +372,28 @@ class Broker:
 
         # se for subscribe pode subscrever. guarda o filtro e responde SUBACK que significa que o broker aceitou a subscricao
         if isinstance(message, subcontrol.Subscribe):
-            if client.role != subcontrol.ROLE_SUBSCRIBER or not valid_filter(message.topic_filter):
+            # subscritores e brokers vizinhos podem subscrever (um vizinho subscreve em nome
+            # dos subscritores que estao do lado dele), e so com filtros validos
+            if client.role not in (subcontrol.ROLE_SUBSCRIBER, subcontrol.ROLE_BROKER) or not valid_filter(message.topic_filter):
                 self.send(client, subcontrol.SubAck(subcontrol.STATUS_ERROR))
                 return True
 
-            self.subscriptions.add(client.session_id, message.topic_filter, message.qos)
+            self.subscriptions.add(client, message.topic_filter, message.qos)
             self.send(client, subcontrol.SubAck(subcontrol.STATUS_OK))
+            self.update_announcements()  # propagar aos outros vizinhos, se mudou alguma coisa
             return True
 
         # se for unsubscribe pode cancelar a subscricao. retira o filtro e responde UNSUBACK que significa que o broker aceitou a cancelacao
         if isinstance(message, subcontrol.Unsubscribe):
-            removed = self.subscriptions.remove(client.session_id, message.topic_filter)
+            removed = self.subscriptions.remove(client, message.topic_filter)
             status = subcontrol.STATUS_OK if removed else subcontrol.STATUS_ERROR
             self.send(client, subcontrol.UnsubAck(status))
+            self.update_announcements()  # propagar aos outros vizinhos, se mudou alguma coisa
             return True
+
+        # SUBACK e UNSUBACK: so um vizinho os envia, em resposta aos nossos anuncios
+        if isinstance(message, (subcontrol.SubAck, subcontrol.UnsubAck)):
+            return client.role == subcontrol.ROLE_BROKER
 
         #devolve False, por isso a ligacao e fechada
         if isinstance(message, subcontrol.Bye):
@@ -352,7 +423,9 @@ class Broker:
         # o session_id foi atribuido por ele e pode coincidir com um dos nossos
         if client.session_id is not None and self.sessions.get(client.session_id) is client:
             self.sessions.pop(client.session_id)
-            self.subscriptions.remove_all(client.session_id)
+
+        # Os filtros deste cliente (subscritor ou vizinho) deixam de contar
+        self.subscriptions.remove_all(client)
 
         # Ligacao a um vizinho: esquece-a; se formos nos a iniciar, tenta-se outra vez daqui a 0,5 s
         if client.peer is not None and self.peers.get(client.peer) is client:
@@ -371,6 +444,10 @@ class Broker:
             pass  # ja nao estava registado
 
         client.sock.close()
+        
+        
+        #se um subscritor ou um vizinho saiu, os outros vizinhos podem ter deixado de nos enviar alguns topicos
+        self.update_announcements()  # propagar aos outros vizinhos, se mudou alguma coisa
 
     # --- Plano de dados (UDP) ---
 
@@ -391,19 +468,12 @@ class Broker:
             except eventcast.ProtocolError:
                 return
 
-            # Procurar a sessao correspondente
-            client = self.sessions.get(ack.session_id)
+            # Procurar a sessao (de um subscritor ou de um vizinho) a que o ACK pertence,
+            # confirmando que veio do endereco UDP dela
+            client = self.find_session(ack.session_id, _adress)
 
-            # Verificar se a sessao existe
-            if client is None:
-                return
-
-            # Verificar se a sessao pertence a um Subscriber
-            if client.role != subcontrol.ROLE_SUBSCRIBER:
-                return
-
-            # Verificar se o ACK veio do endereco UDP desse cliente
-            if client.data_adress != _adress:
+            # So subscritores e vizinhos recebem entregas, por isso so eles confirmam
+            if client is None or client.role not in (subcontrol.ROLE_SUBSCRIBER, subcontrol.ROLE_BROKER):
                 return
 
             # Entregar o ACK a janela deste subscritor
@@ -436,14 +506,13 @@ class Broker:
         except eventcast.ProtocolError:
             return  # datagrama invalido: descarta
 
-                # So se aceitam publicacoes de um publicador com sessao aberta
-        publisher = self.sessions.get(publication.session_id)
 
-        if publisher is None or publisher.role != subcontrol.ROLE_PUBLISHER:
-            return
 
-        # Confirmar que a publicacao veio do endereco UDP do Publisher
-        if publisher.data_adress != _adress:
+        # So se aceitam publicacoes de um publicador ou de um vizinho com sessao aberta,
+        # vindas do endereco UDP dessa sessao
+        sender = self.find_session(publication.session_id, _adress)
+
+        if sender is None or sender.role not in (subcontrol.ROLE_PUBLISHER, subcontrol.ROLE_BROKER):
             return
 
         # Criar ACK para confirmar a rececao da publicacao
@@ -458,15 +527,23 @@ class Broker:
             _adress
         )
         
+         # Retransmissao de uma publicacao que ja tinhamos recebido deste emissor (o ACK
+        # perdeu-se): ja foi confirmada outra vez acima, e ja tinha sido encaminhada
+        if not sender.first_time(publication.seq):
+            return
+        
         #topico invalido: ja foi confirmado (para o publicador nao retransmitir para sempre), mas nao é encaminhado a ninguem
         if not valid_topic(publication.topic):
             return
 
-        #pede a tabela os interessados e entrega uma copia a cada um
+        # Pede a tabela os interessados (subscritores locais e vizinhos que anunciaram um filtro
+        # correspondente) e entrega uma copia a cada um. Nunca se devolve a publicacao ao
+        # vizinho de onde ela veio (split horizon)
         interested = self.subscriptions.interested(publication.topic, publication.qos)
 
-        for session_id, qos in interested.items():
-            self.deliver(self.sessions[session_id], publication, qos)
+        for target, qos in interested.items():
+            if target is not sender:
+                self.deliver(target, publication, qos)
 
     #cria a cópia como antes, mas com seq=0: é a janela deste subscritor que lhe dá o seu seq. 
     # Mete-a na fila da janela, e tenta enviar
@@ -504,11 +581,7 @@ class Broker:
         # Obter o instante atual
         now = time.monotonic()
 
-        for client in list(self.sessions.values()):
-
-            if client.role != subcontrol.ROLE_SUBSCRIBER:
-                continue
-
+        for client in self.receivers:
             for datagram in client.window.due_retransmissions(now):
                 self.udp_socket.sendto(datagram, client.data_adress)
 
