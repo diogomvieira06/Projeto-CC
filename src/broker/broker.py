@@ -581,7 +581,7 @@ class Broker:
         # Obter o instante atual
         now = time.monotonic()
 
-        for client in self.receivers:
+        for client in self.receivers():
             for datagram in client.window.due_retransmissions(now):
                 self.udp_socket.sendto(datagram, client.data_adress)
 
