@@ -113,9 +113,10 @@ espera() {
     JOBS=()
     echo "  $(date +%T)  todos terminaram"
     for f in "$OUT"/*.out; do
-        if [ -s "$f" ]; then
+        # (a linha do setsid so diz que o processo foi terminado por um sinal, pelo "parar")
+        if grep -qv '^setsid: child .* did not exit normally' "$f" 2>/dev/null; then
             echo "  --- o que $(basename "$f" .out) escreveu no terminal:"
-            sed 's/^/      /' "$f"
+            grep -v '^setsid: child .* did not exit normally' "$f" | sed 's/^/      /'
         fi
     done
 }
@@ -169,14 +170,18 @@ intervalos() {
     done
 }
 
-# Termina tudo o que tenha ficado a correr (Ctrl+C ou ./demo/teste.sh parar)
+# Termina tudo o que tenha ficado a correr (Ctrl+C ou ./demo/teste.sh parar).
+# Cada no do CORE tem os seus proprios processos (o pkill num no nao ve os dos outros),
+# por isso o pkill corre em cada no de broker, publicador e subscritor da sessao.
 parar() {
-    no broker1 pkill -CONT -f "main[.]py (broker|publisher|subscriber) --id" 2>/dev/null
-    no broker1 pkill -TERM -f "main[.]py (broker|publisher|subscriber) --id" 2>/dev/null
+    local node
+    for node in $(ls "$SESSION" | grep -E '^(broker|pub|sub)[0-9]+$'); do
+        no "$node" pkill -CONT -f "main[.]py (broker|publisher|subscriber) --id" 2>/dev/null
+        no "$node" pkill -TERM -f "main[.]py (broker|publisher|subscriber) --id" 2>/dev/null
+    done
     no broker1 pkill -INT -f "tcpdump -i eth0 -w $CAPS" 2>/dev/null
-    wait 2>/dev/null
 }
-trap 'echo; echo "Interrompido: a terminar os processos..."; parar; exit 130' INT
+trap 'echo; echo "Interrompido: a terminar os processos..."; parar; wait 2>/dev/null; exit 130' INT
 
 # --- Testes ---------------------------------------------------------------------------
 
