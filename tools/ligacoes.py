@@ -20,8 +20,8 @@ SUBCONTROL = {1: "HELLO", 2: "WELCOME", 3: "SUBSCRIBE", 4: "SUBACK",
               5: "UNSUBSCRIBE", 6: "UNSUBACK", 7: "BYE"}
 
 
-def read_fields(pcap):
-    command = ["tshark", "-r", pcap, "-Y", "tcp or udp", "-T", "fields", "-E", "separator=;",
+def read_fields(pcap, display_filter="tcp or udp"):
+    command = ["tshark", "-r", pcap, "-Y", display_filter, "-T", "fields", "-E", "separator=;",
                "-e", "ip.src", "-e", "ip.dst", "-e", "tcp.payload", "-e", "data.data"]
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
@@ -43,7 +43,9 @@ def main():
     packets = Counter()
     eventcast = defaultdict(Counter)
     topics = defaultdict(Counter)
+    distinct = defaultdict(set)   # (ligacao, topico) -> message_id vistos (publicacoes distintas)
     control = defaultdict(Counter)
+    tcp_retransmissions = Counter()
 
     for src, dst, tcp_payload, udp_payload in read_fields(sys.argv[1]):
         if src not in BROKERS or dst not in BROKERS:
@@ -54,15 +56,28 @@ def main():
         data = to_bytes(udp_payload)
         if len(data) >= 2 and data[1] == 1 and len(data) >= 18:      # PUBLISH
             eventcast[link]["PUBLISH"] += 1
-            topics[link][data[18:18 + data[3]].decode("utf-8", "replace")] += 1
+            topic = data[18:18 + data[3]].decode("utf-8", "replace")
+            topics[link][topic] += 1
+            distinct[(link, topic)].add(data[12:16])                  # message_id
         elif len(data) >= 2 and data[1] == 2:                         # ACK
             eventcast[link]["ACK"] += 1
 
+    # Mensagens SubControl: contam-se so os segmentos TCP originais. Com perdas, o TCP
+    # retransmite segmentos, e contar os dados outra vez diria que houve mais mensagens.
+    # As retransmissoes TCP contam-se a parte (sao custo real na ligacao).
+    for src, dst, tcp_payload, _ in read_fields(sys.argv[1], "tcp.len > 0 and not tcp.analysis.retransmission and not tcp.analysis.fast_retransmission"):
+        if src not in BROKERS or dst not in BROKERS:
+            continue
+        link = (BROKERS[src], BROKERS[dst])
         data = to_bytes(tcp_payload)
         while len(data) >= 4:                                         # frames SubControl
             length = int.from_bytes(data[2:4], "big")
             control[link][SUBCONTROL.get(data[1], f"tipo {data[1]}")] += 1
             data = data[4 + length:]
+
+    for src, dst, _, _ in read_fields(sys.argv[1], "tcp.analysis.retransmission or tcp.analysis.fast_retransmission"):
+        if src in BROKERS and dst in BROKERS:
+            tcp_retransmissions[(BROKERS[src], BROKERS[dst])] += 1
 
     if not packets:
         print("  Nenhum pacote entre brokers nesta captura.")
@@ -72,10 +87,12 @@ def main():
         print(f"  {link[0]} -> {link[1]}: {packets[link]} pacotes IP")
         print(f"      EventCast: {eventcast[link]['PUBLISH']} PUBLISH, {eventcast[link]['ACK']} ACK")
         for topic, count in sorted(topics[link].items()):
-            print(f"          {count:5d}  {topic}")
+            print(f"          {count:5d}  {topic}  ({len(distinct[(link, topic)])} publicacoes distintas)")
         if control[link]:
             text = ", ".join(f"{name} {count}" for name, count in sorted(control[link].items()))
             print(f"      SubControl: {text}")
+        if tcp_retransmissions[link]:
+            print(f"      (mais {tcp_retransmissions[link]} segmentos TCP retransmitidos)")
 
 
 if __name__ == "__main__":
