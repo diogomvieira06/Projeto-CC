@@ -36,10 +36,11 @@ MAX_SPAN = 1024
 
 
 class SendWindow:
-    def __init__(self, retry_interval = 1.0, min_retry_interval=0.2, initial_ssthresh = 8.0, max_window = 32):
-        # Tempo sem ACK ate retransmitir (timeout). Comeca em retry_interval (1 s, como
-        # o RTO inicial do TCP) e depois e calculado a partir do RTT medido, entre
-        # min_retry_interval e retry_interval (algoritmo de Jacobson/Karels)
+    def __init__(self, retry_interval = 0.5, min_retry_interval=0.05, initial_ssthresh = 8.0, max_window = 32):
+        # Tempo sem ACK ate retransmitir (timeout). Comeca em retry_interval (0,5 s) e depois
+        # e calculado a partir do RTT medido (Jacobson/Karels), entre min_retry_interval (0,05 s,
+        # ~25x o RTT do CORE) e retry_interval (0,5 s: garante >= 10 tentativas dentro do
+        # evict_after de 5 s, para uma rede com muitas perdas nao parecer um subscritor parado)
         
         self.retry_interval = retry_interval
         self.min_retry_interval = min_retry_interval
@@ -228,7 +229,7 @@ class SendWindow:
     #SRTT = 7/8 · SRTT + 1/8 · amostra: a média do RTT, que muda devagar
     #RTTVAR = 3/4 · RTTVAR + 1/4 · |SRTT − amostra|: quanto o RTT costuma variar
     #timeout = SRTT + 4 · RTTVAR: a média, mais uma margem para a variação
-    #limitado entre 0,2s (para n retransmitir por um atraso pontual) e 1s (o valor antigo, q é o maximo)
+    #limitado entre 0,05s (para n retransmitir por um atraso pontual) e 0,5s (o valor antigo, q é o maximo)
     def _update_rtt(self, sample):
         """Atualiza o RTT estimado e o temporizador com uma nova medicao."""
         if self.srtt is None:
