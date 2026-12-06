@@ -112,7 +112,7 @@ python3 -m unittest discover -s tests -v
 
 **Esperado:** `pub1.log: 1 publicacoes`, `sub1.log: 1 linhas, em falta 0`, `RESULTADO: OK`.
 
-**Obtido:** OK (CORE, 11/11 e 17/11; com o script, 04/12). 06/12: `resultados/f1.txt`.
+**Obtido:** OK (CORE, 11/11 e 17/11; com o script, 04/12).
 
 **Na captura** (`captures/captura-fase1.pcap`, 11/11):
 
@@ -142,7 +142,7 @@ Configuração comum: `configs/fase2/` — broker1 (`duration = 90`, `evict_afte
 | **Rede** | Sem perdas |
 | **Comando** | `bash demo/teste.sh f2-1 \| tee resultados/f2-1.txt` |
 
-**Esperado:** 200/200, `RESULTADO: OK`. **Obtido:** OK (CORE, 17/11 e 29/11). 06/12: `resultados/f2-1.txt`.
+**Esperado:** 200/200, `RESULTADO: OK`. **Obtido:** OK (CORE, 17/11 e 29/11).
 
 ### F2-2 — Perdas na rede (G1)
 
@@ -154,7 +154,7 @@ Configuração comum: `configs/fase2/` — broker1 (`duration = 90`, `evict_afte
 
 **Esperado:** `em falta 0`, algumas publicações repetidas em G1 (o número varia), `RESULTADO: OK`. No fim, voltar a pôr a L1 com Loss = 0.
 
-**Obtido:** OK (CORE, 15/11 sem janela: 74 repetidas em G1; 29/11 com a janela). 06/12: `resultados/f2-2.txt`.
+**Obtido:** OK (CORE, 15/11 sem janela: 74 repetidas em G1; 29/11 com a janela).
 
 **Origem das repetições em G1:** perde-se o `ACK` do subscritor, o broker retransmite e o subscritor regista outra vez. Até 04/12 havia uma segunda origem: perdia-se o `ACK` do broker ao publicador, o publicador retransmitia e o broker voltava a entregar a publicação. Desde 04/12 o broker reconhece essas retransmissões pelo `seq` e já não as reencaminha, por isso há menos repetições do que nas execuções anteriores.
 
@@ -169,7 +169,7 @@ Configuração comum: `configs/fase2/` — broker1 (`duration = 90`, `evict_afte
 | **Rede** | Sem perdas |
 | **Comando** | `bash demo/teste.sh f2-3 \| tee resultados/f2-3.txt` |
 
-**Esperado:** `em falta 0`, `RESULTADO: OK`. **Obtido:** OK (CORE, 17/11 e 29/11). 06/12: `resultados/f2-3.txt`.
+**Esperado:** `em falta 0`, `RESULTADO: OK`. **Obtido:** OK (CORE, 17/11 e 29/11).
 
 ### F2-4 — Subscritor parado acima de `evict_after` (expulsão)
 
@@ -182,7 +182,7 @@ Configuração comum: `configs/fase2/` — broker1 (`duration = 90`, `evict_afte
 
 **Esperado:** o `check_logs` mostra **publicações em falta no sub1** — as publicadas depois da expulsão — e `RESULTADO: FALHOU`. É o resultado certo: o registo do sub1 acaba em publicações anteriores à pausa.
 
-**Obtido:** o resultado esperado (CORE, 29/11; 06/12: `resultados/f2-4.txt`). Medido localmente (127.0.0.1, 29/11, dois subscritores, pausa de 9 s): o sub1 foi expulso **5,09 s** depois do `SIGSTOP` e ficou com as 30 publicações anteriores; o sub2 recebeu as 200 sem atraso.
+**Obtido:** o resultado esperado (CORE, 29/11). Medido localmente (127.0.0.1, 29/11, dois subscritores, pausa de 9 s): o sub1 foi expulso **5,09 s** depois do `SIGSTOP` e ficou com as 30 publicações anteriores; o sub2 recebeu as 200 sem atraso.
 
 ### F2-5 — Janela deslizante: o slow start visto na captura
 
@@ -197,7 +197,7 @@ O script mostra no fim os primeiros datagramas entre o pub1 e o broker1. No fim,
 
 **Esperado:** `RESULTADO: OK`; os `PUBLISH` do pub1 (53–54 B) saem em grupos separados por ~1 RTT: 1, 2, 4, 8, e depois a janela cresce +1 por RTT.
 
-**Obtido (CORE, 06/12, `captures/captura-f2-5.pcap`; registos em `resultados/f2-5.txt`):**
+**Obtido (CORE, 29/11: `RESULTADO: OK`, 200/200; captura de 06/12, `captures/captura-f2-5.pcap`):**
 
 | Instante (s) | `PUBLISH` pub1 → broker1 | Janela |
 |---|---|---|
@@ -237,7 +237,7 @@ Configuração: `configs/fase3/` — um broker1, três publicadores e quatro sub
 
 **Esperado:** `RESULTADO: OK`; na contagem da captura, `PUBLISH` do broker1 para cada subscritor: sub1 (10.0.2.31) 300, sub2 (.32) 400, sub3 (.33) 100, sub4 (.34) 100; 0 datagramas do broker com `south/station2`.
 
-**Obtido (CORE, 06/12, `captures/captura-f3-1.pcap`; registos em `resultados/f3-1.txt`):**
+**Obtido (CORE, 06/12, contagem na captura `captures/captura-f3-1.pcap`):**
 
 | Destino | `PUBLISH` do broker1 | Esperado |
 |---|---|---|
@@ -255,7 +255,16 @@ Configuração: `configs/fase3/` — um broker1, três publicadores e quatro sub
 | **Rede** | **L1 com Loss = 20** |
 | **Comando** | `bash demo/teste.sh f3-2 \| tee resultados/f3-2.txt` |
 
-**Esperado:** `em falta 0` em todos, `repetidas … 0 em G2` em todos, `RESULTADO: OK`. **Obtido:** OK (CORE, 04/12). 06/12: `resultados/f3-2.txt`.
+**Esperado:** `em falta 0` em todos, `repetidas … 0 em G2` em todos, `RESULTADO: OK`. **Obtido (CORE, 06/12, `resultados/f3-2.txt`):** `RESULTADO: OK`.
+
+| Subscritor | Linhas no registo | Em falta | Repetidas em G1 | Repetidas em G2 |
+|---|---|---|---|---|
+| sub1 | 364 | 0 | 47 | 0 |
+| sub2 | 471 | 0 | 54 | 0 |
+| sub3 | 118 | 0 | 18 | 0 |
+| sub4 (só G2) | 100 | 0 | 0 | 0 |
+
+As repetições em G1 vêm só do salto broker → subscritor (ACK do subscritor perdido); o sub4, só com G2, regista cada publicação uma vez, apesar de também receber retransmissões.
 
 **Experiência com 30% de perdas (CORE, 04/12).** Foi o que levou a mudar os temporizadores:
 
@@ -278,9 +287,19 @@ Configuração: `configs/fase3/` — um broker1, três publicadores e quatro sub
 
 O script mostra, para cada subscritor, o maior intervalo entre duas entregas seguidas.
 
-**Esperado:** com 3 s, `RESULTADO: OK`; o maior intervalo do sub1, sub2 e sub4 fica em ~100–200 ms (o ritmo dos publicadores) e o do sub3 em ~3000 ms. Com 10 s, só o sub3 tem publicações em falta (foi expulso); os outros ficam completos e sem intervalos maiores.
+**Esperado:** com 3 s, `RESULTADO: OK`, e o maior intervalo do sub3 ≈ a pausa; o dos outros fica muito abaixo da pausa e igual com e sem ela. Com 10 s, só o sub3 tem publicações em falta (foi expulso); os outros ficam completos.
 
-**Obtido (CORE, 06/12):** `resultados/f3-3.txt` e `resultados/f3-3-10.txt`.
+**Obtido (CORE, 06/12, `resultados/f3-3.txt` e `resultados/f3-3-10.txt`):**
+
+| | Pausa de 3 s | Pausa de 10 s |
+|---|---|---|
+| sub1 | 300, completo; maior intervalo 519 ms | 300, completo; 377 ms |
+| sub2 | 400, completo; 517 ms | 400, completo; 374 ms |
+| sub4 | 100, completo; 558 ms | 100, completo; 471 ms |
+| sub3 | 115 linhas (2 repetidas em G1), completo; **3146 ms** | **20 entregas e 80 em falta: expulso** |
+| Resultado | `RESULTADO: OK` | `FALHOU` só por causa do sub3 (esperado) |
+
+Os maiores intervalos do sub1, sub2 e sub4 (0,4–0,6 s) não dependem da pausa — são da mesma ordem com 3 s e com 10 s, e muito menores do que ela —, por isso a paragem do sub3 não os atrasou. Com 3 s, o sub3 recuperou tudo quando retomou; com 10 s foi expulso e deixou de receber, sem afetar os outros.
 
 ---
 
@@ -310,7 +329,7 @@ Três brokers em linha: broker1 (10.0.3.20) — broker2 (10.0.4.20) — broker3 
 | **Ordem** | broker1 e broker3; broker2 2 s depois; o script termina os três 4 s depois |
 | **Comando** | `bash demo/teste.sh f4-0 \| tee resultados/f4-0.txt` |
 
-**Esperado e obtido (CORE, 04/12):**
+**Esperado e obtido (CORE, 04/12; as mesmas sessões aparecem no F4-1 e no F4-2 de 06/12):**
 
 ```text
 broker1: sessao 1 com o vizinho 10.0.4.20:7310 (ligamos nos)
@@ -331,7 +350,7 @@ Nenhuma sessão entre broker1 e broker3. As duas "sessão 1" do broker2 são nú
 
 **Esperado:** `RESULTADO: OK`; o sub4 só com `north/station8/temperature` de uma faixa de `message_id`; `south/station2/humidity` em nenhuma ligação entre brokers.
 
-**Obtido (CORE, 06/12, `captures/captura-f4-1.pcap`; registos em `resultados/f4-1.txt`).** Tráfego entre brokers:
+**Obtido (CORE, 06/12, `resultados/f4-1.txt`, `captures/captura-f4-1.pcap`):** `RESULTADO: OK` — sub1 100 (do pub3, dois saltos no sentido broker3 → broker1), sub2 100 (G2, 0 duplicados), sub3 300 (dois saltos), sub4 50 de `north/station8/temperature`, com `message_id` de 70 a 168 (só o intervalo em que esteve subscrito). Tráfego entre brokers:
 
 | Sentido | `PUBLISH` (distintas) | `ACK` | SubControl |
 |---|---|---|---|
@@ -367,7 +386,7 @@ Aqui a propagação compensa: 16 mensagens de controlo por ligação poupam 150 
 
 **Obtido (CORE, 04/12):** `RESULTADO: OK` — sub1 100, sub2 100 (G2, 0 duplicados), sub3 300, sub4 48 (`message_id` 70 a 164). Na ligação broker2 → broker3, 322 `PUBLISH` de `north/station7/temperature` para 200 publicações (~1,6 transmissões por publicação: com 20% em cada sentido falham 1 − 0,8 × 0,8 = 36% das tentativas, 1/0,64 ≈ 1,56). `south/station2/humidity` ausente de todas as ligações.
 
-**Obtido (CORE, 06/12, `captures/captura-f4-2.pcap`):** na ligação broker1 ↔ broker2 houve retransmissões (440 `PUBLISH` recebidos pelo broker2 para 349 distintas; 156 enviados ao broker1 para 100), mas na ligação broker2 → broker3 não houve nenhuma (349 para 349), o que indica que nesta execução a L3 estava sem perdas (confirmar na linha `Rede lida do CORE` de `resultados/f4-2.txt`).
+**Obtido (CORE, 06/12, `resultados/f4-2.txt`):** `RESULTADO: OK` — sub1 100, sub2 100 (G2), sub3 300, sub4 49. **Nesta execução só a L2 tinha perdas** (a linha `Rede lida do CORE` mostra a L3 sem perdas). Na L2, o broker2 recebeu 420 `PUBLISH` do broker1 para 350 publicações distintas e enviou-lhe 159 para 100; houve também 9 segmentos TCP retransmitidos (SubControl). Na L3, sem perdas, cada publicação passou uma vez: as retransmissões da L2 **não se propagaram** ao salto seguinte (o broker2 reconheceu-as pelo `seq` e só as confirmou).
 
 **Como ler os números:** a captura é feita no broker2. O que sai do broker2 é contado antes de atravessar a ligação com perdas (inclui o que depois se perdeu); o que chega ao broker2 é contado depois (só o que sobreviveu). Por isso os dois sentidos não batem certo um com o outro.
 
