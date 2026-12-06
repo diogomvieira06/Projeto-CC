@@ -1,0 +1,58 @@
+
+==================================================================
+ F3-3 - sub3 parado 10 s: os outros subscritores continuam a receber
+==================================================================
+
+>>> No CORE: L1 sem perdas nem atraso (Loss = 0, Delay = 0)
+  Rede lida do CORE:
+    L1:  r1->r2: sem perdas nem atraso  r2->r1: sem perdas nem atraso
+    L2:  r2->r3: sem perdas nem atraso  r3->r2: sem perdas nem atraso
+    L3:  r3->r4: sem perdas nem atraso  r4->r3: sem perdas nem atraso
+    L4:  r4->r1: sem perdas nem atraso  r1->r4: sem perdas nem atraso
+
+  21:41:56  [broker1] ./run.sh broker --id broker1 --config /home/core/Projeto-CC/configs/fase3/broker1.conf
+  21:41:57  [sub1] ./run.sh subscriber --id sub1 --config /home/core/Projeto-CC/configs/fase3/sub1.conf
+  21:41:57  [sub2] ./run.sh subscriber --id sub2 --config /home/core/Projeto-CC/configs/fase3/sub2.conf
+  21:41:57  [sub3] ./run.sh subscriber --id sub3 --config /home/core/Projeto-CC/configs/fase3/sub3.conf
+  21:41:57  [sub4] ./run.sh subscriber --id sub4 --config /home/core/Projeto-CC/configs/fase3/sub4.conf
+  21:41:57  [sub1] sessao e 1 subscricao(oes) confirmadas pelo broker
+  21:41:57  [sub2] sessao e 2 subscricao(oes) confirmadas pelo broker
+  21:41:57  [sub3] sessao e 1 subscricao(oes) confirmadas pelo broker
+  21:41:57  [sub4] sessao e 1 subscricao(oes) confirmadas pelo broker
+  21:41:57  [pub1] ./run.sh publisher --id pub1 --config /home/core/Projeto-CC/configs/fase3/pub1.conf
+  21:41:57  [pub2] ./run.sh publisher --id pub2 --config /home/core/Projeto-CC/configs/fase3/pub2.conf
+  21:41:57  [pub3] ./run.sh publisher --id pub3 --config /home/core/Projeto-CC/configs/fase3/pub3.conf
+  21:42:03  [sub3] SIGSTOP ao grupo de processos 94
+  21:42:13  [sub3] SIGCONT ao grupo de processos 94
+  21:42:13  a espera que todos terminem sozinhos (duration/drain)...
+  21:43:26  todos terminaram
+
+  Verificacao dos registos (tools/check_logs.py):
+
+
+==============================================================================================================
+pub1.log: 300 publicacoes
+
+
+==============================================================================================================
+pub2.log: 100 publicacoes
+
+
+==============================================================================================================
+pub3.log: 150 publicacoes
+sub1.log: 300 linhas, em falta 0, repetidas 0 em G1 (aceitavel) e 0 em G2, nao pedidas 0, desconhecidas 0
+sub2.log: 400 linhas, em falta 0, repetidas 0 em G1 (aceitavel) e 0 em G2, nao pedidas 0, desconhecidas 0
+sub3.log: 20 linhas, em falta 80, repetidas 0 em G1 (aceitavel) e 0 em G2, nao pedidas 0, desconhecidas 0
+    em falta: south/station1/temperature 41, south/station1/temperature 43, south/station1/temperature 45, south/station1/temperature 47, south/station1/temperature 49, south/station1/temperature 51, south/station1/temperature 53, south/station1/temperature 55, south/station1/temperature 57, south/station1/temperature 59 (e mais 70)
+sub4.log: 100 linhas, em falta 0, repetidas 0 em G1 (aceitavel) e 0 em G2, nao pedidas 0, desconhecidas 0
+
+RESULTADO: FALHOU (80 problemas)
+
+==============================================================================================================
+
+  Intervalos entre entregas (um subscritor parado nao deve atrasar os outros):
+    sub1: 300 entregas, maior intervalo 377 ms
+    sub2: 400 entregas, maior intervalo 374 ms
+    sub4: 100 entregas, maior intervalo 471 ms
+    sub3: 20 entregas, maior intervalo 412 ms
+  (pausa >= evict_after = 5 s: o sub3 e expulso, por isso tem publicacoes em falta)

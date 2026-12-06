@@ -1,0 +1,92 @@
+
+==================================================================
+ F4-1 - Tres brokers: entrega a dois saltos, subscricao a meio e cancelamento
+==================================================================
+
+>>> No CORE: todas as ligacoes sem perdas nem atraso
+  Rede lida do CORE:
+    L1:  r1->r2: sem perdas nem atraso  r2->r1: sem perdas nem atraso
+    L2:  r2->r3: sem perdas nem atraso  r3->r2: sem perdas nem atraso
+    L3:  r3->r4: sem perdas nem atraso  r4->r3: sem perdas nem atraso
+    L4:  r4->r1: sem perdas nem atraso  r1->r4: sem perdas nem atraso
+
+  21:43:52  [broker2] captura em /tmp/tp2/capturas/f4-1.pcap
+  21:43:52  [broker1] ./run.sh broker --id broker1 --config /home/core/Projeto-CC/configs/fase4/broker1.conf
+  21:43:52  [broker2] ./run.sh broker --id broker2 --config /home/core/Projeto-CC/configs/fase4/broker2.conf
+  21:43:52  [broker3] ./run.sh broker --id broker3 --config /home/core/Projeto-CC/configs/fase4/broker3.conf
+  21:43:54  [sub1] ./run.sh subscriber --id sub1 --config /home/core/Projeto-CC/configs/fase4/sub1.conf
+  21:43:54  [sub2] ./run.sh subscriber --id sub2 --config /home/core/Projeto-CC/configs/fase4/sub2.conf
+  21:43:54  [sub3] ./run.sh subscriber --id sub3 --config /home/core/Projeto-CC/configs/fase4/sub3.conf
+  21:43:54  [sub4] ./run.sh subscriber --id sub4 --config /home/core/Projeto-CC/configs/fase4/sub4.conf
+  21:43:54  [sub1] sessao e 1 subscricao(oes) confirmadas pelo broker
+  21:43:54  [sub2] sessao e 1 subscricao(oes) confirmadas pelo broker
+  21:43:54  [sub3] sessao e 1 subscricao(oes) confirmadas pelo broker
+  21:43:54  [sub4] sessao e 0 subscricao(oes) confirmadas pelo broker
+  21:43:55  [pub1] ./run.sh publisher --id pub1 --config /home/core/Projeto-CC/configs/fase4/pub1.conf
+  21:43:55  [pub2] ./run.sh publisher --id pub2 --config /home/core/Projeto-CC/configs/fase4/pub2.conf
+  21:43:55  [pub3] ./run.sh publisher --id pub3 --config /home/core/Projeto-CC/configs/fase4/pub3.conf
+  21:43:55  a espera que todos terminem sozinhos (duration/drain)...
+  21:45:22  todos terminaram
+  --- o que broker1 escreveu no terminal:
+      broker1: sessao 1 com o vizinho 10.0.4.20:7310 (ligamos nos)
+      broker1: sessao com o vizinho 10.0.4.20:7310 terminou
+  --- o que broker2 escreveu no terminal:
+      broker2: sessao 1 com vizinho broker1 10.0.3.20 : 7310 (ligou se a nos)
+      broker2: sessao 1 com o vizinho 10.0.5.20:7310 (ligamos nos)
+      broker2: sessao com o vizinho 10.0.3.20:7310 terminou
+      broker2: sessao com o vizinho 10.0.5.20:7310 terminou
+  --- o que broker3 escreveu no terminal:
+      broker3: sessao 1 com vizinho broker2 10.0.4.20 : 7310 (ligou se a nos)
+      broker3: sessao com o vizinho 10.0.4.20:7310 terminou
+  captura guardada: /tmp/tp2/capturas/f4-1.pcap  (abrir no Wireshark: wireshark /tmp/tp2/capturas/f4-1.pcap &)
+
+  Verificacao dos registos (tools/check_logs.py):
+
+
+==============================================================================================================
+pub1.log: 300 publicacoes
+
+
+==============================================================================================================
+pub2.log: 200 publicacoes
+
+
+==============================================================================================================
+pub3.log: 100 publicacoes
+sub1.log: 100 linhas, em falta 0, repetidas 0 em G1 (aceitavel) e 0 em G2, nao pedidas 0, desconhecidas 0
+sub2.log: 100 linhas, em falta 0, repetidas 0 em G1 (aceitavel) e 0 em G2, nao pedidas 0, desconhecidas 0
+sub3.log: 300 linhas, em falta 0, repetidas 0 em G1 (aceitavel) e 0 em G2, nao pedidas 0, desconhecidas 0
+sub4.log: 50 linhas, em falta 0, repetidas 0 em G1 (aceitavel) e 0 em G2, nao pedidas 0, desconhecidas 0
+
+RESULTADO: OK
+
+
+==============================================================================================================
+
+  sub4 (subscreve aos 10 s e cancela aos 20 s): recebeu de north/station8/temperature
+    50 entregas, message_id de 70 a 168
+
+  Trafego em cada ligacao entre brokers (captura no broker2, tools/ligacoes.py):
+  broker1 -> broker2: 468 pacotes IP
+      EventCast: 350 PUBLISH, 100 ACK
+            100  north/station7/humidity  (100 publicacoes distintas)
+            200  north/station7/temperature  (200 publicacoes distintas)
+             50  north/station8/temperature  (50 publicacoes distintas)
+      SubControl: HELLO 1, SUBACK 3, SUBSCRIBE 1, UNSUBACK 3, UNSUBSCRIBE 1
+  broker2 -> broker1: 470 pacotes IP
+      EventCast: 100 PUBLISH, 350 ACK
+            100  south/station1/temperature  (100 publicacoes distintas)
+      SubControl: SUBACK 1, SUBSCRIBE 3, UNSUBACK 1, UNSUBSCRIBE 3, WELCOME 1
+  broker2 -> broker3: 469 pacotes IP
+      EventCast: 350 PUBLISH, 100 ACK
+            100  north/station7/humidity  (100 publicacoes distintas)
+            200  north/station7/temperature  (200 publicacoes distintas)
+             50  north/station8/temperature  (50 publicacoes distintas)
+      SubControl: HELLO 1, SUBACK 2, SUBSCRIBE 2, UNSUBACK 2, UNSUBSCRIBE 2
+  broker3 -> broker2: 467 pacotes IP
+      EventCast: 100 PUBLISH, 350 ACK
+            100  south/station1/temperature  (100 publicacoes distintas)
+      SubControl: SUBACK 2, SUBSCRIBE 2, UNSUBACK 2, UNSUBSCRIBE 2, WELCOME 1
+
+  Esperado: RESULTADO OK; south/station2/humidity em nenhuma ligacao entre brokers;
+  north/station8/temperature entre brokers so enquanto o sub4 a subscreveu.

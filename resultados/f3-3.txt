@@ -1,0 +1,57 @@
+
+==================================================================
+ F3-3 - sub3 parado 3 s: os outros subscritores continuam a receber
+==================================================================
+
+>>> No CORE: L1 sem perdas nem atraso (Loss = 0, Delay = 0)
+  Rede lida do CORE:
+    L1:  r1->r2: sem perdas nem atraso  r2->r1: sem perdas nem atraso
+    L2:  r2->r3: sem perdas nem atraso  r3->r2: sem perdas nem atraso
+    L3:  r3->r4: sem perdas nem atraso  r4->r3: sem perdas nem atraso
+    L4:  r4->r1: sem perdas nem atraso  r1->r4: sem perdas nem atraso
+
+  21:40:11  [broker1] ./run.sh broker --id broker1 --config /home/core/Projeto-CC/configs/fase3/broker1.conf
+  21:40:12  [sub1] ./run.sh subscriber --id sub1 --config /home/core/Projeto-CC/configs/fase3/sub1.conf
+  21:40:12  [sub2] ./run.sh subscriber --id sub2 --config /home/core/Projeto-CC/configs/fase3/sub2.conf
+  21:40:12  [sub3] ./run.sh subscriber --id sub3 --config /home/core/Projeto-CC/configs/fase3/sub3.conf
+  21:40:12  [sub4] ./run.sh subscriber --id sub4 --config /home/core/Projeto-CC/configs/fase3/sub4.conf
+  21:40:13  [sub1] sessao e 1 subscricao(oes) confirmadas pelo broker
+  21:40:13  [sub2] sessao e 2 subscricao(oes) confirmadas pelo broker
+  21:40:13  [sub3] sessao e 1 subscricao(oes) confirmadas pelo broker
+  21:40:13  [sub4] sessao e 1 subscricao(oes) confirmadas pelo broker
+  21:40:13  [pub1] ./run.sh publisher --id pub1 --config /home/core/Projeto-CC/configs/fase3/pub1.conf
+  21:40:13  [pub2] ./run.sh publisher --id pub2 --config /home/core/Projeto-CC/configs/fase3/pub2.conf
+  21:40:13  [pub3] ./run.sh publisher --id pub3 --config /home/core/Projeto-CC/configs/fase3/pub3.conf
+  21:40:19  [sub3] SIGSTOP ao grupo de processos 71
+  21:40:22  [sub3] SIGCONT ao grupo de processos 71
+  21:40:22  a espera que todos terminem sozinhos (duration/drain)...
+  21:41:41  todos terminaram
+
+  Verificacao dos registos (tools/check_logs.py):
+
+
+==============================================================================================================
+pub1.log: 300 publicacoes
+
+
+==============================================================================================================
+pub2.log: 100 publicacoes
+
+
+==============================================================================================================
+pub3.log: 150 publicacoes
+sub1.log: 300 linhas, em falta 0, repetidas 0 em G1 (aceitavel) e 0 em G2, nao pedidas 0, desconhecidas 0
+sub2.log: 400 linhas, em falta 0, repetidas 0 em G1 (aceitavel) e 0 em G2, nao pedidas 0, desconhecidas 0
+sub3.log: 115 linhas, em falta 0, repetidas 2 em G1 (aceitavel) e 0 em G2, nao pedidas 0, desconhecidas 0
+sub4.log: 100 linhas, em falta 0, repetidas 0 em G1 (aceitavel) e 0 em G2, nao pedidas 0, desconhecidas 0
+
+RESULTADO: OK
+
+
+==============================================================================================================
+
+  Intervalos entre entregas (um subscritor parado nao deve atrasar os outros):
+    sub1: 300 entregas, maior intervalo 519 ms
+    sub2: 400 entregas, maior intervalo 517 ms
+    sub4: 100 entregas, maior intervalo 558 ms
+    sub3: 115 entregas, maior intervalo 3146 ms
